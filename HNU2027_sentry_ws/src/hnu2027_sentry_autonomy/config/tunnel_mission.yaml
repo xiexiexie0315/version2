@@ -1,0 +1,16 @@
+tunnel_mission:
+  ros__parameters:
+    tunnel_id: blue_spawn_tunnel
+    center_x: -2.5
+    center_y: 3.5
+    axis_yaw: 0.0
+    # Coordinates along the tunnel axis, relative to center_x.
+    # Both positions must clear the roof with the full robot footprint.
+    entry_x: -3.2
+    exit_x: -1.8
+    folded_center_offset_y: 0.059
+    folded_width: 0.646
+    folded_height: 0.223
+    keepout_half_length: 0.15
+    keepout_half_width: 0.43
+    outside_half_width: 0.90

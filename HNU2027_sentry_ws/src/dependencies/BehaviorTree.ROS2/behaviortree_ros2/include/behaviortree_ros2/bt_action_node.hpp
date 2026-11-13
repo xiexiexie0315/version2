@@ -154,6 +154,11 @@ public:
   /** Callback invoked when something goes wrong.
    * It must return either SUCCESS or FAILURE.
    */
+  virtual BT::NodeStatus onTerminalFailure(ActionNodeErrorCode error, const WrappedResult&)
+  {
+    return onFailure(error);
+  }
+
   virtual BT::NodeStatus onFailure(ActionNodeErrorCode /*error*/)
   {
     return NodeStatus::FAILURE;
@@ -408,7 +413,7 @@ inline NodeStatus RosActionNode<T>::tick()
         };
     //--------------------
     goal_options.result_callback = [this](const WrappedResult& result) {
-      if(goal_handle_->get_goal_id() == result.goal_id)
+      if(!goal_handle_ || goal_handle_->get_goal_id() == result.goal_id)
       {
         RCLCPP_DEBUG(logger(), "result_callback");
         result_ = result;
@@ -490,11 +495,11 @@ inline NodeStatus RosActionNode<T>::tick()
     {
       if(result_.code == rclcpp_action::ResultCode::ABORTED)
       {
-        return CheckStatus(onFailure(ACTION_ABORTED));
+        return CheckStatus(onTerminalFailure(ACTION_ABORTED, result_));
       }
       else if(result_.code == rclcpp_action::ResultCode::CANCELED)
       {
-        return CheckStatus(onFailure(ACTION_CANCELLED));
+        return CheckStatus(onTerminalFailure(ACTION_CANCELLED, result_));
       }
       else
       {
@@ -546,6 +551,10 @@ inline void RosActionNode<T>::cancelGoal()
 
   auto& action_client = client_instance_->action_client;
 
+  if(!goal_handle_ || result_.code != rclcpp_action::ResultCode::UNKNOWN)
+  {
+    return;
+  }
   auto future_result = action_client->async_get_result(goal_handle_);
   auto future_cancel = action_client->async_cancel_goal(goal_handle_);
 

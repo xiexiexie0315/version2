@@ -18,6 +18,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, SetEnvironmentVariable
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, PushRosNamespace, SetRemap
 from launch_ros.descriptions import ParameterFile
@@ -92,6 +93,7 @@ def generate_launch_description():
             Node(
                 package="pb2025_sentry_behavior",
                 executable="pb2025_sentry_behavior_client",
+                condition=IfCondition(LaunchConfiguration("start_default_client")),
                 name="pb2025_sentry_behavior_client",
                 output="screen",
                 parameters=[configured_params],
@@ -112,6 +114,7 @@ def generate_launch_description():
     ld.add_action(declare_use_sim_time_cmd)
     ld.add_action(declare_params_file_cmd)
     ld.add_action(declare_log_level_cmd)
+    ld.add_action(DeclareLaunchArgument("start_default_client", default_value="true"))
 
     # Add the actions to launch the nodes
     ld.add_action(bringup_cmd_group)

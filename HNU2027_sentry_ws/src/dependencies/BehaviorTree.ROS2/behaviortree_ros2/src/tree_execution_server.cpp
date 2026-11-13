@@ -95,7 +95,17 @@ TreeExecutionServer::TreeExecutionServer(const rclcpp::Node::SharedPtr& node)
 }
 
 TreeExecutionServer::~TreeExecutionServer()
-{}
+{
+  joinExecutionThread();
+}
+
+void TreeExecutionServer::joinExecutionThread()
+{
+  if(p_->action_thread.joinable())
+  {
+    p_->action_thread.join();
+  }
+}
 
 void TreeExecutionServer::executeRegistration()
 {
@@ -167,6 +177,8 @@ void TreeExecutionServer::execute(
     const std::shared_ptr<GoalHandleExecuteTree> goal_handle)
 {
   const auto goal = goal_handle->get_goal();
+  p_->tree_name = goal->target_tree;
+  p_->payload = goal->payload;
   BT::NodeStatus status = BT::NodeStatus::RUNNING;
   auto action_result = std::make_shared<ExecuteTree::Result>();
 
@@ -183,8 +195,6 @@ void TreeExecutionServer::execute(
     auto root_blackboard = BT::Blackboard::create(p_->global_blackboard);
 
     p_->tree = p_->factory.createTree(goal->target_tree, root_blackboard);
-    p_->tree_name = goal->target_tree;
-    p_->payload = goal->payload;
 
     // call user defined function after the tree has been created
     onTreeCreated(p_->tree);
@@ -252,6 +262,8 @@ void TreeExecutionServer::execute(
   }
   catch(const std::exception& ex)
   {
+    p_->tree.haltTree();
+    onTreeExecutionCompleted(BT::NodeStatus::FAILURE, false);
     action_result->return_message = std::string("Behavior Tree exception:") + ex.what();
     RCLCPP_ERROR(kLogger, action_result->return_message.c_str());
     goal_handle->abort(action_result);

@@ -7,6 +7,7 @@ find_package(hnu_sentry_interfaces REQUIRED)
 find_package(rclcpp_action REQUIRED)
 
 add_library(traverse_tunnel_bt_plugin SHARED plugins/action/traverse_tunnel_action.cpp)
+target_compile_definitions(traverse_tunnel_bt_plugin PRIVATE BT_PLUGIN_EXPORT)
 target_compile_features(traverse_tunnel_bt_plugin PUBLIC cxx_std_17)
 target_compile_options(traverse_tunnel_bt_plugin PRIVATE -Wall -Wextra -Werror)
 target_include_directories(traverse_tunnel_bt_plugin PUBLIC

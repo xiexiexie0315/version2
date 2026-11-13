@@ -14,6 +14,7 @@
 <depend>tf2</depend>
 <depend>tf2_ros</depend>
 <exec_depend>rclpy</exec_depend>
+<exec_depend>pb2025_sentry_behavior</exec_depend>
 <depend>sensor_msgs</depend>
 <depend>nav_msgs</depend>
 <exec_depend>tf2_ros_py</exec_depend>

@@ -64,7 +64,8 @@ def start(context):
              "allow_roof_edge_width":True,"roof_exclusion_m":0.012,
              "accumulation_seconds":30.0,"max_input_age_seconds":0.5}]),
       Node(package="hnu2027_sentry_autonomy",executable="tunnel_mission_node",
-           parameters=[{"use_sim_time":True}],output="screen"),
+           parameters=[os.path.join(own,"config/tunnel_mission.yaml"),
+                       {"use_sim_time":True}],output="screen"),
     ]
     for package,executable,name in [
       ("nav2_map_server","map_server","map_server"),("nav2_amcl","amcl","amcl"),

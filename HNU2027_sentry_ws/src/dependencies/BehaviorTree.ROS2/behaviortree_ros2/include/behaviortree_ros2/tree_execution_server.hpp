@@ -76,6 +76,8 @@ public:
   BT::BehaviorTreeFactory& factory();
 
 protected:
+  void joinExecutionThread();
+
   /**
    * @brief Callback invoked when a goal is received and before the tree is created.
    * If it returns false, the goal will be rejected.

@@ -87,3 +87,44 @@ HNU 保持折叠，依据新鲜的后向激光观测退回洞前。展开到位�
 正常路线原始 Gazebo 终点 (-1.23352,3.50852)，距目标 0.03459m，速度为零、折叠关节约 0。
 障碍路线在折叠前以 unsafe_before_fold 中止，实际位置 (-3.23024,3.58059)，速度为零、保持展开、未进入穿越。
 上述结果限定于本 README 说明的碰撞几何和理想底盘仿真，不代表实车完成验收。
+
+## 上层点位任务
+
+比赛点位和路线通过现有的行为树 Action 选择。部署前，按同一张地图核对以下配置。
+
+- 决策服务的 \`pb2025_sentry_behavior/params/point_task.yaml\` 配置初始点、中心点和洞口 ID。文件中的坐标是蓝方地图示例值，赛场点位应实测填写。
+- \`config/tunnel_mission.yaml\` 配置洞道中心、朝向、两端等待位置和禁行区域。等待位置应在洞外并为展开后的车身留足空间。感知节点的洞口 ID、中心和轴向须与该配置一致。
+- 比赛 Nav2 的全局代价地图须启用 \`KeepoutFilter\`，订阅 \`/tunnel/keepout_info\`。可参考本包 \`config/nav2.yaml\`。HNU 从 \`/map\` 生成并持续保留禁行掩膜。底盘仍由 HNU 的速度协调器统一接收 Nav2 和过洞速度。
+- 比赛配置将 \`tunnel_mission.enable_legacy_mission_goal\` 设为 \`false\`，点位任务统一通过决策 Action 提交。等待 \`/tunnel/navigation_ready\` 报告 \`true\` 后再发任务。
+
+在已有定位、Nav2、速度协调器、感知及底盘反馈的 ROS 栈上，启动 HNU 任务节点和点位决策服务。已有 HNU 任务节点时，应使用同一实例，避免重复启动。
+
+\`\`\`bash
+ros2 launch hnu2027_sentry_autonomy point_task.launch.py
+\`\`\`
+
+可通过 \`tunnel_params:=\` 和 \`decision_params:=\` 传入现场配置。该入口同时关闭旧的自动任务客户端和 \`/mission/goal\` 入口。
+
+上层向 \`pb2025_sentry_behavior\` Action 发送 \`target_tree: rmul_2027\`，并选择以下 payload。
+
+| Payload | 动作 |
+| --- | --- |
+| \`occupy bypass\` | 绕行到中心点 |
+| \`occupy tunnel\` | 正向过洞后导航到中心点 |
+| \`retreat bypass\` | 绕行回初始点 |
+| \`retreat tunnel\` | 反向过洞后导航回初始点 |
+
+示例命令（会发出移动任务）。
+
+\`\`\`bash
+ros2 action send_goal /pb2025_sentry_behavior btcpp_ros2_interfaces/action/ExecuteTree \
+  "{target_tree: rmul_2027, payload: 'occupy bypass'}"
+\`\`\`
+
+过洞任务可在 payload 末尾加 \`fallback_bypass\`，授权 HNU 确认安全交接后由 Nav2 绕行到原终点。换任务时，上层先取消当前 Action，等待结束及新的 \`/tunnel/navigation_ready: true\`，再发下一条。过洞期间如果无法安全恢复，HNU 保持停车并停止放行 Nav2。
+
+不启动机器人或 Gazebo 的决策树集成测试，从已编译的工作空间执行以下命令。请使用空闲的 ROS 域。
+
+\`\`\`bash
+ROS_DOMAIN_ID=187 python3 src/pb2025_sentry_behavior/test/test_point_task.py
+\`\`\`

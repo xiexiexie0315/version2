@@ -36,5 +36,5 @@ def test_all_scenarios_produce_a_safe_structured_report():
 
 def test_behavior_tree_xml_has_only_action_contract_ports():
     text = (ROOT / "behavior_trees" / "rmul_2027_tunnel.xml").read_text(encoding="utf-8")
-    for port in ("server_name", "tunnel_id", "direction", "terminal_phase", "reason", "current_phase"):
+    for port in ("action_name", "tunnel_id", "direction", "terminal_phase", "reason", "current_phase"):
         assert port in text

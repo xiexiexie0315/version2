@@ -14,12 +14,12 @@
 
 #include "pb2025_sentry_behavior/pb2025_sentry_behavior_server.hpp"
 
-#include <filesystem>
-#include <fstream>
+#include <chrono>
+#include <cmath>
+#include <sstream>
 
 #include "auto_aim_interfaces/msg/armors.hpp"
 #include "auto_aim_interfaces/msg/target.hpp"
-#include "behaviortree_cpp/xml_parsing.h"
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "pb_rm_interfaces/msg/buff.hpp"
 #include "pb_rm_interfaces/msg/event_data.hpp"
@@ -30,6 +30,47 @@
 #include "pb_rm_interfaces/msg/robot_status.hpp"
 namespace pb2025_sentry_behavior
 {
+namespace
+{
+int64_t steady_ms()
+{
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+    std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+bool valid_pose(const std::string & pose)
+{
+  double x, y, yaw;
+  char first, second;
+  std::istringstream input(pose);
+  return (input >> x >> first >> y >> second >> yaw) &&
+         first == ';' && second == ';' && (input >> std::ws).eof() &&
+         std::isfinite(x) && std::isfinite(y) && std::isfinite(yaw);
+}
+
+struct PointTask
+{
+  bool occupy{false};
+  bool through_tunnel{false};
+  bool fallback{false};
+};
+
+bool parse_task(const std::string & payload, PointTask & task)
+{
+  std::istringstream input(payload);
+  std::string operation, route, fallback, extra;
+  input >> operation >> route >> fallback >> extra;
+  if ((operation != "occupy" && operation != "retreat") ||
+    (route != "bypass" && route != "tunnel") ||
+    (!fallback.empty() && (route != "tunnel" || fallback != "fallback_bypass")) ||
+    !extra.empty())
+  {
+    return false;
+  }
+  task = {operation == "occupy", route == "tunnel", fallback == "fallback_bypass"};
+  return true;
+}
+}  // namespace
 
 template <typename T>
 void SentryBehaviorServer::subscribe(
@@ -46,6 +87,20 @@ SentryBehaviorServer::SentryBehaviorServer(const rclcpp::NodeOptions & options)
 {
   node()->declare_parameter("use_cout_logger", false);
   node()->get_parameter("use_cout_logger", use_cout_logger_);
+
+  point_task_enabled_ = node()->declare_parameter("point_task.enabled", false);
+  initial_pose_ = node()->declare_parameter<std::string>("point_task.initial_pose", "");
+  center_pose_ = node()->declare_parameter<std::string>("point_task.center_pose", "");
+  tunnel_id_ = node()->declare_parameter<std::string>("point_task.tunnel_id", "");
+  if (point_task_enabled_) {
+    if (!valid_pose(initial_pose_) || !valid_pose(center_pose_) || tunnel_id_.empty()) {
+      throw std::invalid_argument("point_task requires initial_pose, center_pose and tunnel_id");
+    }
+    navigation_ready_sub_ = node()->create_subscription<std_msgs::msg::Bool>(
+      "/tunnel/navigation_ready", 1, [this](std_msgs::msg::Bool::ConstSharedPtr ready) {
+        navigation_ready_at_ = ready->data ? steady_ms() : 0;
+      });
+  }
 
   subscribe<pb_rm_interfaces::msg::EventData>("referee/event_data", "referee_eventData");
   subscribe<pb_rm_interfaces::msg::GameRobotHP>("referee/all_robot_hp", "referee_allRobotHP");
@@ -66,17 +121,45 @@ SentryBehaviorServer::SentryBehaviorServer(const rclcpp::NodeOptions & options)
     "global_costmap/costmap", "nav_globalCostmap", costmap_qos);
 }
 
+SentryBehaviorServer::~SentryBehaviorServer()
+{
+  joinExecutionThread();
+}
+
 bool SentryBehaviorServer::onGoalReceived(
   const std::string & tree_name, const std::string & payload)
 {
   RCLCPP_INFO(
     node()->get_logger(), "onGoalReceived with tree name '%s' with payload '%s'", tree_name.c_str(),
     payload.c_str());
-  return true;
+  if (point_task_enabled_) {
+    PointTask task;
+    const auto ready_at = navigation_ready_at_.load();
+    if (tree_name != "rmul_2027" || !parse_task(payload, task) ||
+      ready_at == 0 || steady_ms() - ready_at > 500)
+    {
+      return false;
+    }
+    return !tree_active_.exchange(true);
+  }
+  return tree_name != "rmul_2027";
 }
 
 void SentryBehaviorServer::onTreeCreated(BT::Tree & tree)
 {
+  if (treeName() == "rmul_2027") {
+    PointTask task;
+    if (!parse_task(goalPayload(), task)) {
+      throw std::invalid_argument("invalid point task payload");
+    }
+    point_task_blackboard_ = tree.rootBlackboard();
+    point_task_blackboard_->set("goal_pose", task.occupy ? center_pose_ : initial_pose_);
+    point_task_blackboard_->set("route", std::string(task.through_tunnel ? "tunnel" : "bypass"));
+    point_task_blackboard_->set("tunnel_id", tunnel_id_);
+    point_task_blackboard_->set("tunnel_direction",
+      std::string(task.occupy ? "entry_to_exit" : "exit_to_entry"));
+    point_task_blackboard_->set("allow_bypass", task.fallback);
+  }
   if (use_cout_logger_) {
     logger_cout_ = std::make_shared<BT::StdCoutLogger>(tree);
   }
@@ -99,6 +182,16 @@ std::optional<std::string> SentryBehaviorServer::onTreeExecutionCompleted(
   std::string result = treeName() +
                        " tree completed with status=" + std::to_string(static_cast<int>(status)) +
                        " after " + std::to_string(tick_count_) + " ticks";
+  if (point_task_blackboard_) {
+    std::string tunnel_reason;
+    if (point_task_blackboard_->get("tunnel_reason", tunnel_reason)) {
+      result += " tunnel=" + tunnel_reason;
+    }
+    point_task_blackboard_.reset();
+    // Require a new measured readiness update before accepting the next task.
+    navigation_ready_at_ = 0;
+  }
+  tree_active_ = false;
   return result;
 }
 
@@ -118,15 +211,6 @@ int main(int argc, char * argv[])
   exec.add_node(action_server->node());
   exec.spin();
   exec.remove_node(action_server->node());
-
-  // Groot2 editor requires a model of your registered Nodes.
-  // You don't need to write that by hand, it can be automatically
-  // generated using the following command.
-  std::string xml_models = BT::writeTreeNodesModelXML(action_server->factory());
-
-  // Save the XML models to a file
-  std::ofstream file(std::filesystem::path(ROOT_DIR) / "behavior_trees" / "models.xml");
-  file << xml_models;
 
   rclcpp::shutdown();
 }

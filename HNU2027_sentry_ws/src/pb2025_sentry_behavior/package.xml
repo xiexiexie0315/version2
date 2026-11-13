@@ -24,6 +24,8 @@
   <depend>pb_rm_interfaces</depend>
   <depend>auto_aim_interfaces</depend>
   <depend>nav2_msgs</depend>
+  <depend>std_msgs</depend>
+  <exec_depend>hnu2027_sentry_behavior</exec_depend>
   <depend>sensor_msgs</depend>
   <depend>visualization_msgs</depend>
   <depend>example_interfaces</depend>

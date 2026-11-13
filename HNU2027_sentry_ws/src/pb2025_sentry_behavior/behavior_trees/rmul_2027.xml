@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="4" main_tree_to_execute="rmul_2027">
+  <BehaviorTree ID="rmul_2027">
+    <SubTree ID="PointTask" goal_pose="{goal_pose}" route="{route}"
+             tunnel_id="{tunnel_id}" tunnel_direction="{tunnel_direction}"
+             allow_bypass="{allow_bypass}" tunnel_reason="{tunnel_reason}"/>
+  </BehaviorTree>
+
+  <BehaviorTree ID="PointTask">
+    <Sequence>
+      <Fallback>
+        <ScriptCondition code="route == 'bypass'"/>
+        <Sequence>
+          <ScriptCondition code="route == 'tunnel'"/>
+          <Fallback>
+            <SubTree ID="TraverseTunnelTask" tunnel_id="{tunnel_id}"
+                     tunnel_direction="{tunnel_direction}" tunnel_safe="{tunnel_safe}"
+                     tunnel_reason="{tunnel_reason}" tunnel_terminal_phase="{tunnel_terminal_phase}"
+                     tunnel_current_phase="{tunnel_current_phase}"/>
+            <ScriptCondition code="allow_bypass &amp;&amp; tunnel_safe"/>
+          </Fallback>
+        </Sequence>
+      </Fallback>
+      <SendNav2Goal action_name="navigate_to_pose" goal="{goal_pose}"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

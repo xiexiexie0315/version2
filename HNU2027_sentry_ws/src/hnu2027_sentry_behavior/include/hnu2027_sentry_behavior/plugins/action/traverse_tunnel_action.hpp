@@ -18,6 +18,8 @@ class TraverseTunnelAction
   BT::NodeStatus onResultReceived(const WrappedResult& result) override;
   BT::NodeStatus onFeedback(const std::shared_ptr<const Feedback> feedback) override;
   BT::NodeStatus onFailure(BT::ActionNodeErrorCode error) override;
+  BT::NodeStatus onTerminalFailure(BT::ActionNodeErrorCode error,
+      const WrappedResult& result) override;
   void onHalt() override;
 };
 

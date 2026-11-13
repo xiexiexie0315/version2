@@ -8,6 +8,7 @@ uint8 direction
 ---
 # Terminal result.
 bool success
+bool safe_to_resume_navigation
 string terminal_phase
 string reason
 ---
