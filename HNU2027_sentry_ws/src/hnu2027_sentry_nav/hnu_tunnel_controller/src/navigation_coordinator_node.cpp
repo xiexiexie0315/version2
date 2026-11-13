@@ -63,6 +63,11 @@ class NavigationCoordinatorNode : public rclcpp::Node {
         input_.request_stamp_s = stamped_time(msg->header, config.request_timeout_s, false);
         input_.phase = static_cast<hnu_tunnel_core::TraversePhase>(msg->phase);
         input_.request_id = msg->request_id;
+        input_.explicit_selection = msg->explicit_selection;
+        input_.source = static_cast<CommandSource>(msg->source);
+        input_.chassis_mode = static_cast<ChassisMode>(msg->chassis_mode);
+        input_.gimbal_mode = static_cast<GimbalMode>(msg->gimbal_mode);
+        input_.posture_request = static_cast<PostureRequest>(msg->posture_request);
       });
     state_sub_ = create_subscription<State>(
       declare_parameter<std::string>("state_topic", "/robot/controller_state"), qos,

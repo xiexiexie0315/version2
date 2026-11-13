@@ -47,7 +47,7 @@ def main():
             rclpy.spin_once(n,timeout_sec=.05)
             if latest.get("reason") in ("robot_not_on_configured_entry_side","start_requires_measured_unfolded_stopped_robot"):
                 raise RuntimeError(latest["reason"])
-            if latest.get("phase") in ("abort","fallback"):
+            if latest.get("phase")=="abort":
                 raise RuntimeError(latest.get("reason"))
             if latest.get("reason")=="succeeded":
                 if ((latest["x"]-args.x)**2+(latest["y"]-args.y)**2)**.5>.15:

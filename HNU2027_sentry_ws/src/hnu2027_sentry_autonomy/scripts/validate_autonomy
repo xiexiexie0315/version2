@@ -112,14 +112,17 @@ def main():
                     assert abs(measured["fold_position"])<.03,measured
                     assert max(abs(v) for v in measured["actual_velocity"])<.04,measured
                     if blocked:
-                        assert goal.returncode!=0 and not report["success"],report
-                        assert "detect" in phases and "traverse" not in phases,history
-                        assert history[-1]["phase"]=="abort" and history[-1]["stopped"],history[-1]
-                        assert not history[-1]["folded"] and history[-1]["unfolded"],history[-1]
-                        assert history[-1]["x"]< -2.65-.264-.08,history[-1]
-                        assert measured["world_xy"][0]<-2.65-.264-.08,measured
-                        result=dict(case=name,passed=True,reason=report["error"],
-                                    final=history[-1],measured=measured)
+                        assert {"detect", "fallback", "complete"} <= phases,history
+                        assert "traverse" not in phases,history
+                        assert any(v["reason"]=="post_tunnel_navigation" for v in history),history
+                        final=history[-1]
+                        assert final["stopped"] and final["unfolded"] and final["rerouting"],final
+                        if report["success"]:
+                            x,y=measured["world_xy"]
+                            assert goal.returncode==0 and ((x+1.2)**2+(y-3.5)**2)**.5<.15,measured
+                        else:
+                            assert goal.returncode!=0 and final["reason"]=="reroute_navigation_failed",final
+                        result=dict(case=name,passed=True,final=final,measured=measured)
                     else:
                         assert goal.returncode==0 and report["success"],report
                         required={"approach","detect","align","fold","verify","traverse",

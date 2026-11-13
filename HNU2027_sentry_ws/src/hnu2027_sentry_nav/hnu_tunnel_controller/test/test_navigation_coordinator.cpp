@@ -15,6 +15,32 @@ CoordinatorInput ready() {
   in.stopped = in.centered = in.unfolded = in.gimbal_ready = true;
   return in;
 }
+TEST(NavigationCoordinator, ExplicitRecoveryWaitsForFreshVelocityOnEachHandoff) {
+  NavigationCoordinator coordinator;
+  auto in = ready();
+  in.explicit_selection = true;
+  in.phase = Phase::kFallback;
+  in.chassis_mode = ChassisMode::kNavDirect;
+  in.source = CommandSource::kTunnel;
+  EXPECT_FALSE(coordinator.update(in, 1.10).motion_allowed);
+  in.tunnel.stamp_s = 1.11;
+  EXPECT_EQ(coordinator.update(in, 1.12).source, CommandSource::kTunnel);
+
+  in.source = CommandSource::kNone;
+  in.posture_request = PostureRequest::kUnfold;
+  const auto unfold = coordinator.update(in, 1.13);
+  EXPECT_FALSE(unfold.motion_allowed);
+  EXPECT_EQ(unfold.posture_request, PostureRequest::kUnfold);
+
+  in.source = CommandSource::kNav2;
+  in.posture_request = PostureRequest::kKeep;
+  in.chassis_mode = ChassisMode::kSpin;
+  EXPECT_FALSE(coordinator.update(in, 1.14).motion_allowed);
+  in.nav2.stamp_s = 1.15;
+  EXPECT_EQ(coordinator.update(in, 1.16).source, CommandSource::kNav2);
+  EXPECT_FALSE(coordinator.update(in, 1.45).motion_allowed);
+  EXPECT_FALSE(coordinator.update(in, 1.51).command_valid);
+}
 TEST(NavigationCoordinator, StartupNeverCommandsSpin) {
   NavigationCoordinator c;
   auto out = c.update({}, 1.0);

@@ -15,3 +15,10 @@ uint8 FALLBACK=10
 uint8 ABORT=11
 uint8 RESTORE=12
 uint8 phase
+
+# Explicit mission command. Enum values match MotionControlCommand.
+bool explicit_selection
+uint8 source
+uint8 chassis_mode
+uint8 gimbal_mode
+uint8 posture_request

@@ -145,6 +145,10 @@ global_costmap:
       - static_layer
       - obstacle_layer
       - inflation_layer
+      filters: [tunnel_keepout]
+      tunnel_keepout:
+        plugin: nav2_costmap_2d::KeepoutFilter
+        filter_info_topic: /tunnel/keepout_info
       obstacle_layer:
         plugin: nav2_costmap_2d::ObstacleLayer
         enabled: true

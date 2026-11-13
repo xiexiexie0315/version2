@@ -26,6 +26,7 @@ CoordinatorOutput NavigationCoordinator::update(const CoordinatorInput& in, doub
   out.velocity.stamp_s = now;
   out.gimbal_mode = tunnel_latched_ ? GimbalMode::kStow : GimbalMode::kHold;
   auto stop = [&](const std::string& reason) {
+    selected_source_ = CommandSource::kNone;
     CmdMuxInput stopped;
     stopped.emergency_stop = true;
     (void)mux_.select(stopped, now);
@@ -39,6 +40,42 @@ CoordinatorOutput NavigationCoordinator::update(const CoordinatorInput& in, doub
   if (in.emergency_stop) return stop("emergency_stop");
   if (!in.request_received || !fresh(in.request_stamp_s, now, config_.request_timeout_s))
     return stop("control_request_timeout");
+  if (in.explicit_selection) {
+    if (in.source > CommandSource::kTunnel || in.chassis_mode > ChassisMode::kNavDirect ||
+        in.gimbal_mode > GimbalMode::kHold || in.posture_request > PostureRequest::kUnfold ||
+        (in.source != CommandSource::kNone && in.chassis_mode == ChassisMode::kStop) ||
+        (in.source == CommandSource::kTunnel && in.chassis_mode != ChassisMode::kNavDirect) ||
+        (in.source != CommandSource::kNone && in.posture_request != PostureRequest::kKeep)) {
+      return stop("invalid_explicit_selection");
+    }
+    out.command_valid = true;
+    out.chassis_mode = in.chassis_mode;
+    out.gimbal_mode = in.gimbal_mode;
+    out.posture_request = in.posture_request;
+    if (in.source != selected_source_) {
+      selected_source_ = in.source;
+      selected_at_ = now;
+    }
+    out.reason = "holding_for_mission";
+    if (in.source == CommandSource::kNone) return out;
+    const auto & velocity = in.source == CommandSource::kNav2 ? in.nav2 : in.tunnel;
+    if (velocity.stamp_s <= selected_at_ ||
+        !fresh(velocity.stamp_s, now, config_.source_timeout_s) ||
+        !std::isfinite(velocity.linear_x_mps) || !std::isfinite(velocity.linear_y_mps) ||
+        !std::isfinite(velocity.angular_z_rps)) {
+      out.reason = "waiting_for_fresh_selected_velocity";
+      return out;
+    }
+    out.velocity = velocity;
+    out.source = in.source;
+    out.motion_allowed = true;
+    if (in.source == CommandSource::kNav2) {
+      if (in.chassis_mode != ChassisMode::kNavDirect) out.velocity.angular_z_rps = 0.0;
+      out.allow_fire = true;
+    }
+    out.reason = in.source == CommandSource::kNav2 ? "nav2_control" : "tunnel_control";
+    return out;
+  }
   const auto p = in.phase;
   if (static_cast<unsigned>(p) > static_cast<unsigned>(Phase::kRestore))
     return stop("invalid_phase");

@@ -32,6 +32,11 @@ struct CoordinatorInput {
   bool unfolded{false};
   bool gimbal_ready{false};
   bool emergency_stop{false};
+  bool explicit_selection{false};
+  CommandSource source{CommandSource::kNone};
+  ChassisMode chassis_mode{ChassisMode::kStop};
+  GimbalMode gimbal_mode{GimbalMode::kHold};
+  PostureRequest posture_request{PostureRequest::kKeep};
 };
 struct CoordinatorOutput {
   uint64_t request_id{0};
@@ -54,5 +59,7 @@ class NavigationCoordinator {
   CoordinatorConfig config_;
   TunnelCmdMux mux_;
   bool tunnel_latched_{false};
+  CommandSource selected_source_{CommandSource::kNone};
+  double selected_at_{0.0};
 };
 }  // namespace hnu_tunnel_controller
