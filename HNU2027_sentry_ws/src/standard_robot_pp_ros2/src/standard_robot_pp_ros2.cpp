@@ -83,8 +83,6 @@ void StandardRobotPpRos2Node::createPublisher()
   joint_state_pub_ =
     this->create_publisher<sensor_msgs::msg::JointState>("serial/gimbal_joint_state", 10);
   robot_motion_pub_ = this->create_publisher<geometry_msgs::msg::Twist>("serial/robot_motion", 10);
-  posture_state_pub_ =
-    this->create_publisher<example_interfaces::msg::UInt8>("serial/posture_state", 10);
   event_data_pub_ =
     this->create_publisher<pb_rm_interfaces::msg::EventData>("referee/event_data", 10);
   all_robot_hp_pub_ =
@@ -303,13 +301,6 @@ void StandardRobotPpRos2Node::receiveData()
         continue;
       }
       switch (data_buf[2]) {
-        case ID_POSTURE_STATE: {
-          if (data_buf.size() == 7 && data_buf[4] <= POSTURE_STATE_MAX) {
-            example_interfaces::msg::UInt8 msg;
-            msg.data = data_buf[4];
-            posture_state_pub_->publish(msg);
-          }
-        } break;
         case ID_DEBUG: {
           if (data_buf.size() != sizeof(ReceiveDebugData)) {
             break;

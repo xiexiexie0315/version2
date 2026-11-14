@@ -9,9 +9,9 @@ target_compile_features(hnu_drive_watchdog PUBLIC cxx_std_17)
 target_link_libraries(hnu_drive_watchdog ignition-gazebo6::ignition-gazebo6 ignition-plugin1::register)
 install(TARGETS hnu_drive_watchdog LIBRARY DESTINATION lib)
 ament_python_install_package(${PROJECT_NAME})
-install(PROGRAMS scripts/gazebo_controller_adapter scripts/coordinator_gazebo_demo
+install(PROGRAMS scripts/gazebo_controller_adapter
   DESTINATION lib/${PROJECT_NAME})
-install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 install(FILES README.md DESTINATION share/${PROJECT_NAME})
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)

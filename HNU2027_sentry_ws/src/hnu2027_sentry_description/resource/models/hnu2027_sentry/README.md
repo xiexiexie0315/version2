@@ -18,7 +18,7 @@ Native Gazebo command: /model/hnu2027_sentry/joint/<joint>/cmd_pos
 Message: ignition.msgs.Double. Feedback: /model/hnu2027_sentry/joint_state.
 
 Scope: visual/rigid-body migration and native joint debugging. No wheel drive,
-ROS FoldState bridge, camera images, lidar point cloud or IMU data is added yet.
+Camera images, lidar point cloud or IMU data is added yet.
 Self collision is disabled for this initial inspection model; the source's
 pair-specific contact exclusions are not reproduced. This is not a validated
 self-collision or automatic-tunnel simulation. Original friction values are

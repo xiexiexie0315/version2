@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="3" main_tree_to_execute="TraverseTunnel">
+  <BehaviorTree ID="TraverseTunnel">
+    <Sequence name="TunnelTraversal">
+      <NavigateToStaging/>
+      <FoldAndWait/>
+      <AlignToTunnel/>
+      <DriveThroughTunnel/>
+      <UnfoldAndWait/>
+      <ResumeNavigation/>
+    </Sequence>
+  </BehaviorTree>
+</root>

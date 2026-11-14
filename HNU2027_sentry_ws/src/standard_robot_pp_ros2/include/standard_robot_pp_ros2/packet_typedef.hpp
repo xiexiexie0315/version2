@@ -39,12 +39,8 @@ const uint8_t ID_RFID_STATUS = 0x0A;
 const uint8_t ID_ROBOT_STATUS = 0x0B;
 const uint8_t ID_JOINT_STATE = 0x0C;
 const uint8_t ID_BUFF = 0x0D;
-// Proposed USB posture feedback: one byte followed by the frame CRC16.
-const uint8_t ID_POSTURE_STATE = 0x0E;
-const uint8_t POSTURE_STATE_MAX = 4;  // invalid, moving, folded, unfolded, fault
 // Send
 const uint8_t ID_ROBOT_CMD = 0x01;
-const uint8_t ID_NAV_VELOCITY = 0x10;
 const uint8_t ID_POSTURE_REQUEST = 0x11;
 const uint32_t NAV_VELOCITY_TIMEOUT_MS = 100;
 
@@ -414,17 +410,6 @@ struct ReceiveBuff
 /********************************************************/
 
 // USB CDC frames use little-endian fields and the existing CRC and escape rules.
-// Navigation uses base_link: forward x, left y, counterclockwise positive z.
-// Refresh the STM32 watchdog only after accepting a valid finite velocity frame.
-struct SendNavVelocityData
-{
-  HeaderFrame frame_header;  // ID 0x10, LEN 12
-  float vx;  // m/s
-  float vy;  // m/s
-  float wz;  // rad/s
-  uint16_t checksum;
-} __attribute__((packed));
-
 enum PostureRequest : uint8_t
 {
   POSTURE_UNFOLD = 0,
@@ -439,11 +424,6 @@ struct SendPostureRequestData
   uint16_t checksum;
 } __attribute__((packed));
 
-static_assert(sizeof(SendNavVelocityData) == 18);
-static_assert(offsetof(SendNavVelocityData, vx) == 4);
-static_assert(offsetof(SendNavVelocityData, vy) == 8);
-static_assert(offsetof(SendNavVelocityData, wz) == 12);
-static_assert(offsetof(SendNavVelocityData, checksum) == 16);
 static_assert(sizeof(SendPostureRequestData) == 7);
 static_assert(offsetof(SendPostureRequestData, posture_request) == 4);
 static_assert(offsetof(SendPostureRequestData, checksum) == 5);

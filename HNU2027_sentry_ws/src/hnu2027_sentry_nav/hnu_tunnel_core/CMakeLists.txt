@@ -4,8 +4,7 @@ project(hnu_tunnel_core)
 find_package(ament_cmake REQUIRED)
 
 add_library(${PROJECT_NAME}
-  src/clearance.cpp
-  src/traverse_state_machine.cpp
+  src/tunnel_traversability.cpp
 )
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
 target_include_directories(${PROJECT_NAME} PUBLIC
@@ -19,10 +18,8 @@ install(TARGETS ${PROJECT_NAME} EXPORT export_${PROJECT_NAME}
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(test_clearance test/test_clearance.cpp)
-  target_link_libraries(test_clearance ${PROJECT_NAME})
-  ament_add_gtest(test_traverse_state_machine test/test_traverse_state_machine.cpp)
-  target_link_libraries(test_traverse_state_machine ${PROJECT_NAME})
+  ament_add_gtest(test_tunnel_traversability test/test_tunnel_traversability.cpp)
+  target_link_libraries(test_tunnel_traversability ${PROJECT_NAME})
 endif()
 
 ament_export_include_directories(include)
