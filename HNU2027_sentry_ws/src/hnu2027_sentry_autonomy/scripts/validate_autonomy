@@ -109,34 +109,21 @@ def main():
                     report=json.loads(report_path.read_text())
                     history=report["history"];phases={v["phase"] for v in history}
                     measured=measured_snapshot(domain)
-                    assert abs(measured["fold_position"])<.03,measured
                     assert max(abs(v) for v in measured["actual_velocity"])<.04,measured
+                    final=history[-1]
                     if blocked:
-                        assert {"detect", "fallback", "complete"} <= phases,history
-                        assert "traverse" not in phases,history
-                        assert any(v["reason"]=="post_tunnel_navigation" for v in history),history
-                        final=history[-1]
-                        assert final["stopped"] and final["unfolded"] and final["rerouting"],final
-                        if report["success"]:
-                            x,y=measured["world_xy"]
-                            assert goal.returncode==0 and ((x+1.2)**2+(y-3.5)**2)**.5<.15,measured
-                        else:
-                            assert goal.returncode!=0 and final["reason"]=="reroute_navigation_failed",final
-                        result=dict(case=name,passed=True,final=final,measured=measured)
+                        assert {"fold", "align", "abort"} <= phases,history
+                        assert "traverse" not in phases and "unfold" not in phases,history
+                        assert goal.returncode!=0 and final["posture"]==1,final
+                        assert final["reason"]=="alignment_timeout",final
                     else:
                         assert goal.returncode==0 and report["success"],report
-                        required={"approach","detect","align","fold","verify","traverse",
-                                  "exit","unfold","restore","complete"}
+                        required={"approach","fold","align","traverse","unfold","complete"}
                         assert required<=phases,(required-phases,history)
-                        final=history[-1]
-                        assert final["stopped"] and final["unfolded"] and not final["folded"],final
-                        assert any(v["phase"]=="complete" and v["controller_mode"]==1 for v in history),history
+                        assert abs(measured["fold_position"])<.03 and final["posture"]==0,measured
                         x,y=measured["world_xy"]
-                        error=((x+1.2)**2+(y-3.5)**2)**.5
-                        assert error<.15,(error,measured)
-                        assert any(abs(v["actual_wz"])>.25 and v["phase"]=="complete" for v in history),history
-                        result=dict(case=name,passed=True,final=final,measured=measured,
-                                    world_goal_error_m=error)
+                        assert ((x+1.2)**2+(y-3.5)**2)**.5<.15,measured
+                    result=dict(case=name,passed=True,final=final,measured=measured)
                     results.append(result)
                     print(json.dumps(result),flush=True)
                 finally:

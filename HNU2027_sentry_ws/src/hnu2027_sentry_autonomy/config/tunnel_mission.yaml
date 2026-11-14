@@ -14,3 +14,6 @@ tunnel_mission:
     keepout_half_length: 0.15
     keepout_half_width: 0.43
     outside_half_width: 0.90
+    # Simulation defaults. Set these from measured hardware timings before deployment.
+    fold_wait_s: 5.0
+    unfold_wait_s: 5.0

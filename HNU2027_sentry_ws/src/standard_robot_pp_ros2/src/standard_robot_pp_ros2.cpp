@@ -83,6 +83,8 @@ void StandardRobotPpRos2Node::createPublisher()
   joint_state_pub_ =
     this->create_publisher<sensor_msgs::msg::JointState>("serial/gimbal_joint_state", 10);
   robot_motion_pub_ = this->create_publisher<geometry_msgs::msg::Twist>("serial/robot_motion", 10);
+  posture_state_pub_ =
+    this->create_publisher<example_interfaces::msg::UInt8>("serial/posture_state", 10);
   event_data_pub_ =
     this->create_publisher<pb_rm_interfaces::msg::EventData>("referee/event_data", 10);
   all_robot_hp_pub_ =
@@ -108,6 +110,14 @@ void StandardRobotPpRos2Node::createNewDebugPublisher(const std::string & name)
 
 void StandardRobotPpRos2Node::createSubscription()
 {
+  if (enable_tunnel_posture_) {
+    tunnel_posture_sub_ = this->create_subscription<std_msgs::msg::UInt8>(
+      "/tunnel/posture", 1, [this](std_msgs::msg::UInt8::ConstSharedPtr msg) {
+        if (msg->data <= POSTURE_FOLD) {
+          tunnel_posture_.store(msg->data);
+        }
+      });
+  }
   cmd_vel_sub_ = this->create_subscription<geometry_msgs::msg::Twist>(
     "cmd_vel", 10,
     std::bind(&StandardRobotPpRos2Node::cmdVelCallback, this, std::placeholders::_1));
@@ -207,6 +217,7 @@ void StandardRobotPpRos2Node::getParams()
   record_rosbag_ = declare_parameter("record_rosbag", false);
   set_detector_color_ = declare_parameter("set_detector_color", false);
   debug_ = declare_parameter("debug", false);
+  enable_tunnel_posture_ = declare_parameter("enable_tunnel_posture", false);
 }
 
 /********************************************************/
@@ -267,91 +278,66 @@ void StandardRobotPpRos2Node::receiveData()
 {
   RCLCPP_INFO(get_logger(), "Start receiveData!");
 
-  std::vector<uint8_t> sof(1);
-  std::vector<uint8_t> receive_data;
-
-  int sof_count = 0;
+  std::vector<uint8_t> byte(1);
+  EscapedFrameReader reader;
   int retry_count = 0;
 
   while (rclcpp::ok()) {
     if (!is_usb_ok_) {
+      reader.reset();
       RCLCPP_WARN(get_logger(), "receive: usb is not ok! Retry count: %d", retry_count++);
       std::this_thread::sleep_for(std::chrono::milliseconds(USB_NOT_OK_SLEEP_TIME));
       continue;
     }
 
     try {
-      serial_driver_->port()->receive(sof);
-
-      if (sof[0] != SOF_RECEIVE) {
-        sof_count++;
-        RCLCPP_INFO(get_logger(), "Find sof, cnt=%d", sof_count);
+      if (serial_driver_->port()->receive(byte) != 1 || !reader.push(byte[0])) {
         continue;
       }
-
-      // Reset sof_count when SOF_RECEIVE is found
-      sof_count = 0;
-
-      // sof[0] == SOF_RECEIVE 后读取剩余 header_frame 内容
-      std::vector<uint8_t> header_frame_buf(3);  // sof 在读取完数据后添加
-
-      serial_driver_->port()->receive(header_frame_buf);  // 读取除 sof 外剩下的数据
-      header_frame_buf.insert(header_frame_buf.begin(), sof[0]);  // 添加 sof
-      HeaderFrame header_frame = fromVector<HeaderFrame>(header_frame_buf);
-
-      // HeaderFrame CRC8 check
-      bool crc8_ok = crc8::verify_CRC8_check_sum(
-        reinterpret_cast<uint8_t *>(&header_frame), sizeof(header_frame));
-      if (!crc8_ok) {
-        RCLCPP_ERROR(get_logger(), "Header frame CRC8 error!");
+      auto data_buf = reader.frame();
+      reader.reset();
+      auto header = std::vector<uint8_t>(data_buf.begin(), data_buf.begin() + sizeof(HeaderFrame));
+      if (!crc8::verify_CRC8_check_sum(header.data(), header.size()) ||
+        !crc16::verify_CRC16_check_sum(data_buf))
+      {
         continue;
       }
-
-      // crc8_ok 校验正确后读取数据段
-      // 根据数据段长度读取数据
-      std::vector<uint8_t> data_buf(header_frame.len + 2);  // len + crc
-      int received_len = serial_driver_->port()->receive(data_buf);
-      int received_len_sum = received_len;
-      // 考虑到一次性读取数据可能存在数据量过大，读取不完整的情况。需要检测是否读取完整
-      // 计算剩余未读取的数据长度
-      int remain_len = header_frame.len + 2 - received_len;
-      while (remain_len > 0) {  // 读取剩余未读取的数据
-        std::vector<uint8_t> remain_buf(remain_len);
-        received_len = serial_driver_->port()->receive(remain_buf);
-        data_buf.insert(data_buf.begin() + received_len_sum, remain_buf.begin(), remain_buf.end());
-        received_len_sum += received_len;
-        remain_len -= received_len;
-      }
-
-      // 数据段读取完成后添加 header_frame_buf 到 data_buf，得到完整数据包
-      data_buf.insert(data_buf.begin(), header_frame_buf.begin(), header_frame_buf.end());
-
-      if (!debug_ && header_frame.id == ID_DEBUG) {
-        continue;
-      }
-
-      // 整包数据校验
-      bool crc16_ok = crc16::verify_CRC16_check_sum(data_buf);
-      if (!crc16_ok) {
-        RCLCPP_ERROR(get_logger(), "Data segment CRC16 error!");
-        continue;
-      }
-
-      // crc16_ok 校验正确后根据 header_frame.id 解析数据
-      switch (header_frame.id) {
+      switch (data_buf[2]) {
+        case ID_POSTURE_STATE: {
+          if (data_buf.size() == 7 && data_buf[4] <= POSTURE_STATE_MAX) {
+            example_interfaces::msg::UInt8 msg;
+            msg.data = data_buf[4];
+            posture_state_pub_->publish(msg);
+          }
+        } break;
         case ID_DEBUG: {
+          if (data_buf.size() != sizeof(ReceiveDebugData)) {
+            break;
+          }
+          if (!debug_) {
+            break;
+          }
           ReceiveDebugData debug_data = fromVector<ReceiveDebugData>(data_buf);
           publishDebugData(debug_data);
         } break;
         case ID_IMU: {
+          if (data_buf.size() != sizeof(ReceiveImuData)) {
+            break;
+          }
           ReceiveImuData imu_data = fromVector<ReceiveImuData>(data_buf);
           publishImuData(imu_data);
         } break;
         case ID_ROBOT_STATE_INFO: {
+          if (data_buf.size() != sizeof(ReceiveRobotInfoData)) {
+            break;
+          }
           ReceiveRobotInfoData robot_info_data = fromVector<ReceiveRobotInfoData>(data_buf);
           publishRobotInfo(robot_info_data);
         } break;
         case ID_EVENT_DATA: {
+          if (data_buf.size() != sizeof(ReceiveEventData)) {
+            break;
+          }
           ReceiveEventData event_data = fromVector<ReceiveEventData>(data_buf);
           publishEventData(event_data);
         } break;
@@ -359,40 +345,64 @@ void StandardRobotPpRos2Node::receiveData()
           RCLCPP_WARN(get_logger(), "Not implemented yet!");
         } break;
         case ID_ALL_ROBOT_HP: {
+          if (data_buf.size() != sizeof(ReceiveAllRobotHpData)) {
+            break;
+          }
           ReceiveAllRobotHpData all_robot_hp_data = fromVector<ReceiveAllRobotHpData>(data_buf);
           publishAllRobotHp(all_robot_hp_data);
         } break;
         case ID_GAME_STATUS: {
+          if (data_buf.size() != sizeof(ReceiveGameStatusData)) {
+            break;
+          }
           ReceiveGameStatusData game_status_data = fromVector<ReceiveGameStatusData>(data_buf);
           publishGameStatus(game_status_data);
         } break;
         case ID_ROBOT_MOTION: {
+          if (data_buf.size() != sizeof(ReceiveRobotMotionData)) {
+            break;
+          }
           ReceiveRobotMotionData robot_motion_data = fromVector<ReceiveRobotMotionData>(data_buf);
           publishRobotMotion(robot_motion_data);
         } break;
         case ID_GROUND_ROBOT_POSITION: {
+          if (data_buf.size() != sizeof(ReceiveGroundRobotPosition)) {
+            break;
+          }
           ReceiveGroundRobotPosition ground_robot_position_data =
             fromVector<ReceiveGroundRobotPosition>(data_buf);
           publishGroundRobotPosition(ground_robot_position_data);
         } break;
         case ID_RFID_STATUS: {
+          if (data_buf.size() != sizeof(ReceiveRfidStatus)) {
+            break;
+          }
           ReceiveRfidStatus rfid_status_data = fromVector<ReceiveRfidStatus>(data_buf);
           publishRfidStatus(rfid_status_data);
         } break;
         case ID_ROBOT_STATUS: {
+          if (data_buf.size() != sizeof(ReceiveRobotStatus)) {
+            break;
+          }
           ReceiveRobotStatus robot_status_data = fromVector<ReceiveRobotStatus>(data_buf);
           publishRobotStatus(robot_status_data);
         } break;
         case ID_JOINT_STATE: {
+          if (data_buf.size() != sizeof(ReceiveJointState)) {
+            break;
+          }
           ReceiveJointState joint_state_data = fromVector<ReceiveJointState>(data_buf);
           publishJointState(joint_state_data);
         } break;
         case ID_BUFF: {
+          if (data_buf.size() != sizeof(ReceiveBuff)) {
+            break;
+          }
           ReceiveBuff buff = fromVector<ReceiveBuff>(data_buf);
           publishBuff(buff);
         } break;
         default: {
-          RCLCPP_WARN(get_logger(), "Invalid id: %d", header_frame.id);
+          RCLCPP_WARN(get_logger(), "Invalid id: %d", data_buf[2]);
         } break;
       }
     } catch (const std::exception & ex) {
@@ -686,15 +696,8 @@ void StandardRobotPpRos2Node::sendData()
 {
   RCLCPP_INFO(get_logger(), "Start sendData!");
 
-  send_robot_cmd_data_.frame_header.sof = SOF_SEND;
-  send_robot_cmd_data_.frame_header.id = ID_ROBOT_CMD;
-  send_robot_cmd_data_.frame_header.len = sizeof(SendRobotCmdData) - 6;
-  send_robot_cmd_data_.data.speed_vector.vx = 0;
-  send_robot_cmd_data_.data.speed_vector.vy = 0;
-  send_robot_cmd_data_.data.speed_vector.wz = 0;
-  // 添加帧头crc8校验
-  crc8::append_CRC8_check_sum(
-    reinterpret_cast<uint8_t *>(&send_robot_cmd_data_), sizeof(HeaderFrame));
+  int last_posture = -1;
+  auto last_posture_at = std::chrono::steady_clock::time_point{};
 
   int retry_count = 0;
 
@@ -706,14 +709,51 @@ void StandardRobotPpRos2Node::sendData()
     }
 
     try {
-      // 整包数据校验
-      // 添加数据段crc16校验
+      const auto time = std::chrono::steady_clock::now();
+      SendRobotCmdData command;
+      {
+        const std::lock_guard<std::mutex> lock(robot_command_mutex_);
+        command = send_robot_cmd_data_;
+        if (enable_tunnel_posture_ && time - last_velocity_at_ >
+          std::chrono::milliseconds(NAV_VELOCITY_TIMEOUT_MS))
+        {
+          command.data.speed_vector.vx = 0;
+          command.data.speed_vector.vy = 0;
+          command.data.speed_vector.wz = 0;
+        }
+      }
+      command.frame_header = {SOF_SEND, sizeof(SendRobotCmdData) - 6, ID_ROBOT_CMD, 0};
+      crc8::append_CRC8_check_sum(
+        reinterpret_cast<uint8_t *>(&command), sizeof(HeaderFrame));
       crc16::append_CRC16_check_sum(
-        reinterpret_cast<uint8_t *>(&send_robot_cmd_data_), sizeof(SendRobotCmdData));
+        reinterpret_cast<uint8_t *>(&command), sizeof(command));
+      serial_driver_->port()->send(toVector(command));
 
-      // 发送数据
-      std::vector<uint8_t> send_data = toVector(send_robot_cmd_data_);
-      serial_driver_->port()->send(send_data);
+      const int posture = tunnel_posture_.load();
+      if (posture >= 0 && (posture != last_posture ||
+        time - last_posture_at >= std::chrono::milliseconds(50)))
+      {
+        SendPostureRequestData frame{};
+        frame.frame_header = {SOF_SEND, 1, ID_POSTURE_REQUEST, 0};
+        frame.posture_request = static_cast<uint8_t>(posture);
+        crc8::append_CRC8_check_sum(
+          reinterpret_cast<uint8_t *>(&frame), sizeof(HeaderFrame));
+        crc16::append_CRC16_check_sum(
+          reinterpret_cast<uint8_t *>(&frame), sizeof(frame));
+        const auto raw = toVector(frame);
+        std::vector<uint8_t> escaped{raw.front()};
+        for (size_t i = 1; i < raw.size(); ++i) {
+          if (raw[i] == SOF_SEND || raw[i] == 0x5B) {
+            escaped.push_back(0x5B);
+            escaped.push_back(raw[i] == SOF_SEND ? 0x01 : 0x02);
+          } else {
+            escaped.push_back(raw[i]);
+          }
+        }
+        serial_driver_->port()->send(escaped);
+        last_posture = posture;
+        last_posture_at = time;
+      }
     } catch (const std::exception & ex) {
       RCLCPP_ERROR(get_logger(), "Error sending data: %s", ex.what());
       is_usb_ok_ = false;
@@ -724,6 +764,8 @@ void StandardRobotPpRos2Node::sendData()
 
 void StandardRobotPpRos2Node::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg)
 {
+  const std::lock_guard<std::mutex> lock(robot_command_mutex_);
+  last_velocity_at_ = std::chrono::steady_clock::now();
   send_robot_cmd_data_.data.speed_vector.vx = msg->linear.y;
   send_robot_cmd_data_.data.speed_vector.vy = -msg->linear.x;
   send_robot_cmd_data_.data.speed_vector.wz = msg->angular.z;
@@ -738,6 +780,7 @@ void StandardRobotPpRos2Node::cmdGimbalJointCallback(
     return;
   }
 
+  const std::lock_guard<std::mutex> lock(robot_command_mutex_);
   for (size_t i = 0; i < msg->name.size(); ++i) {
     if (msg->name[i] == "gimbal_pitch_joint") {
       send_robot_cmd_data_.data.gimbal.pitch = msg->position[i];
@@ -750,11 +793,13 @@ void StandardRobotPpRos2Node::cmdGimbalJointCallback(
 void StandardRobotPpRos2Node::visionTargetCallback(
   const auto_aim_interfaces::msg::Target::SharedPtr msg)
 {
+  const std::lock_guard<std::mutex> lock(robot_command_mutex_);
   send_robot_cmd_data_.data.tracking.tracking = msg->tracking;
 }
 
 void StandardRobotPpRos2Node::cmdShootCallback(const example_interfaces::msg::UInt8::SharedPtr msg)
 {
+  const std::lock_guard<std::mutex> lock(robot_command_mutex_);
   send_robot_cmd_data_.data.shoot.fric_on = true;
   send_robot_cmd_data_.data.shoot.fire = msg->data;
 }

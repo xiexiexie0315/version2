@@ -8,9 +8,10 @@ from rclpy.qos import qos_profile_sensor_data
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64
+from std_msgs.msg import Float64, UInt8
 from hnu_sentry_interfaces.msg import MotionControlCommand, LowerControllerState
-from .adapter_core import GazeboController, Command, Config, JOINTS
+from .adapter_core import (AUTO, DIRECT, FOLD, HOLD, KEEP, SPIN, STOW, UNFOLD,
+                           GazeboController, Command, Config, JOINTS)
 
 class GazeboAdapterNode(Node):
     def __init__(self):
@@ -21,8 +22,14 @@ class GazeboAdapterNode(Node):
         self.base_frame = self.declare_parameter("base_frame", "base_link").value
         self.model = self.declare_parameter("model_name", "hnu2027_sentry").value
         root = "/model/" + self.model
-        self.create_subscription(MotionControlCommand, "/robot/control_command",
-                                 self.command, 1)
+        self.simple_tunnel = self.declare_parameter("simple_tunnel", False).value
+        self.posture = None
+        if self.simple_tunnel:
+            self.create_subscription(Twist, "/cmd_vel", self.drive, 1)
+            self.create_subscription(UInt8, "/tunnel/posture", self.set_posture, 1)
+        else:
+            self.create_subscription(MotionControlCommand, "/robot/control_command",
+                                     self.command, 1)
         self.create_subscription(JointState, root + "/joint_state", self.joints,
                                  qos_profile_sensor_data)
         self.create_subscription(Odometry, root + "/odometry", self.odometry,
@@ -50,6 +57,25 @@ class GazeboAdapterNode(Node):
                     (msg.velocity.linear.x, msg.velocity.linear.y, msg.velocity.angular.z),
                     valid, msg.motion_allowed)
         self.core.receive_command(c, now - max(0.0, age) if valid else now)
+
+    def set_posture(self, msg):
+        if msg.data in (0, 1):
+            self.posture = msg.data
+
+    def drive(self, msg):
+        velocity = (msg.linear.x, msg.linear.y, msg.angular.z)
+        moving = any(abs(component) > 1e-6 for component in velocity)
+        if self.posture == 1:
+            mode, gimbal, posture = DIRECT, STOW, FOLD
+        elif moving:
+            mode, gimbal, posture = SPIN, AUTO, UNFOLD
+        else:
+            mode, gimbal = DIRECT, HOLD
+            posture = KEEP if self.posture is None else UNFOLD
+        self.core.receive_command(
+            Command(chassis_mode=mode, gimbal_mode=gimbal, posture=posture,
+                    velocity=velocity, valid=True, motion_allowed=moving),
+            time.monotonic())
 
     def joints(self, msg):
         if len(msg.position) != len(msg.name):

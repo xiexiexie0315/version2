@@ -10,31 +10,25 @@
 #include "nav2_msgs/srv/clear_entire_costmap.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "nav2_msgs/msg/costmap_filter_info.hpp"
-#include "tf2/LinearMath/Transform.h"
-#include "hnu_sentry_interfaces/msg/motion_control_command.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "lifecycle_msgs/srv/get_state.hpp"
 #include "hnu_sentry_interfaces/action/traverse_tunnel.hpp"
-#include "hnu_sentry_interfaces/msg/traverse_control.hpp"
-#include "hnu_sentry_interfaces/msg/lower_controller_state.hpp"
 #include "hnu_sentry_interfaces/msg/tunnel_observation.hpp"
 #include "hnu_tunnel_core/traverse_state_machine.hpp"
-#include "geometry_msgs/msg/twist_stamped.hpp"
+#include "geometry_msgs/msg/twist.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "std_msgs/msg/bool.hpp"
+#include "std_msgs/msg/u_int8.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
 namespace {
 using Phase=hnu_tunnel_core::TraversePhase;
 using Nav=nav2_msgs::action::NavigateToPose;
 using Traverse=hnu_sentry_interfaces::action::TraverseTunnel;
-using State=hnu_sentry_interfaces::msg::LowerControllerState;
 using Observation=hnu_sentry_interfaces::msg::TunnelObservation;
 using Grid=nav_msgs::msg::OccupancyGrid;
 using FilterInfo=nav2_msgs::msg::CostmapFilterInfo;
-using Command=hnu_sentry_interfaces::msg::MotionControlCommand;
-using Request=hnu_sentry_interfaces::msg::TraverseControl;
 double wrap(double a){return std::atan2(std::sin(a),std::cos(a));}
 double bounded(double a,double limit){return std::clamp(a,-limit,limit);}
 double steady(){return std::chrono::duration<double>(
@@ -59,11 +53,11 @@ class Mission : public rclcpp::Node {
     throw std::invalid_argument("invalid tunnel axis or staging boundaries");
   width_=declare_parameter("folded_width",0.646);height_=declare_parameter("folded_height",0.223);
   obs_timeout_=declare_parameter("observation_timeout",0.5);
-  const auto normal=declare_parameter<std::string>("normal_chassis_mode","spin");
-  if(normal=="spin")normal_mode_=Command::CHASSIS_SPIN;
-  else if(normal=="follow")normal_mode_=Command::CHASSIS_FOLLOW;
-  else if(normal=="nav_direct")normal_mode_=Command::CHASSIS_NAV_DIRECT;
-  else throw std::invalid_argument("invalid normal_chassis_mode");
+  fold_wait_=declare_parameter("fold_wait_s", 5.0);
+  unfold_wait_=declare_parameter("unfold_wait_s", 5.0);
+  if(!std::isfinite(fold_wait_) || fold_wait_<=0 ||
+     !std::isfinite(unfold_wait_) || unfold_wait_<=0)
+    throw std::invalid_argument("posture waits must be finite and positive");
   const auto durable=rclcpp::QoS(1).transient_local();
   mask_pub_=create_publisher<Grid>("/tunnel/keepout_mask",durable);
   filter_pub_=create_publisher<FilterInfo>("/tunnel/keepout_info",durable);
@@ -90,14 +84,28 @@ class Mission : public rclcpp::Node {
       grid_stamp_=rclcpp::Time(m->header.stamp).nanoseconds();global_grid_=m;
       keepout_verified_=check_keepout();});
 
-  request_pub_=create_publisher<Request>("/tunnel/control_request",1);
-  velocity_pub_=create_publisher<geometry_msgs::msg::TwistStamped>("/tunnel/cmd_vel",1);
+  posture_pub_=create_publisher<std_msgs::msg::UInt8>("/tunnel/posture",1);
+  const auto nav_topic=declare_parameter<std::string>("nav2_velocity_topic","/navigation/cmd_vel");
+  const auto output_topic=declare_parameter<std::string>("output_velocity_topic","/cmd_vel");
+  if(get_node_topics_interface()->resolve_topic_name(nav_topic)==
+     get_node_topics_interface()->resolve_topic_name(output_topic))
+    throw std::invalid_argument("Nav2 input and velocity output must be different topics");
+  velocity_pub_=create_publisher<geometry_msgs::msg::Twist>(output_topic,1);
+  nav_velocity_sub_=create_subscription<geometry_msgs::msg::Twist>(
+    nav_topic,1,[this](geometry_msgs::msg::Twist::ConstSharedPtr msg){
+      if(!owns_velocity() && std::isfinite(msg->linear.x) &&
+         std::isfinite(msg->linear.y) && std::isfinite(msg->angular.z)){
+        nav_velocity_=*msg;
+        nav_velocity_at_=steady();
+      }
+    });
+  stop_sub_=create_subscription<std_msgs::msg::Bool>(
+    "/robot/emergency_stop",1,[this](std_msgs::msg::Bool::ConstSharedPtr msg){
+      emergency_stop_=msg->data;
+      if(emergency_stop_)nav_velocity_at_=-1e9;
+    });
   ready_pub_=create_publisher<std_msgs::msg::Bool>("/tunnel/navigation_ready",1);
   status_pub_=create_publisher<std_msgs::msg::String>("/mission/status",10);
-  state_sub_=create_subscription<State>("/robot/controller_state",1,[this](State::ConstSharedPtr m){
-    const auto stamp=rclcpp::Time(m->header.stamp).nanoseconds();
-    if(stamp>state_stamp_){state_=*m;state_at_=steady();state_stamp_=stamp;}
-  });
   obs_sub_=create_subscription<Observation>("/tunnel/observation",10,[this](Observation::ConstSharedPtr m){
     // Replayed measurements do not refresh the observation watchdog.
     const int64_t stamp=rclcpp::Time(m->header.stamp).nanoseconds();
@@ -127,13 +135,17 @@ class Mission : public rclcpp::Node {
   timer_=create_wall_timer(std::chrono::milliseconds(50),[this]{tick();});
  }
  private:
- void phase(Phase p){if(phase_!=p){phase_=p;++request_id_;
-   if(p==Phase::kComplete)handoff_started_at_=steady();
- }}
+ void phase(Phase next){
+   phase_=next;
+   phase_started_=steady();
+   if(next==Phase::kComplete)handoff_started_at_=phase_started_;
+ }
+ bool owns_velocity() const {
+   return aborted_ || (active_ && !post_ && phase_!=Phase::kApproach);
+ }
  double staging_x() const {return direction_==1?entry_x_:exit_x_;}
  double destination_x() const {return direction_==1?exit_x_:entry_x_;}
  double heading() const {return direction_==1?0.0:std::acos(-1.0);}
- double folded_y() const {return center_y_+direction_*lateral_;}
  bool beyond_exit() const {return direction_*(x_-destination_x())>=0;}
  bool near_entry_side() const {return direction_*(x_-staging_x())<=0.04;}
  double local_x(double x,double y) const {
@@ -153,12 +165,10 @@ class Mission : public rclcpp::Node {
    handle_.reset();
  }
  bool normal_ready() const {
-   return state_.valid && steady()-state_at_<0.5 && !state_.fault && !state_.folded &&
-     state_.unfolded && state_.stopped && state_.gimbal_ready && outside_tunnel() &&
-     state_.chassis_mode==normal_mode_ && state_.accepted_request_id==request_id_;
+   return !emergency_stop_ && !fold_requested_ && outside_tunnel();
  }
  void start(){
-  if(aborted_ || !locate() || !normal_ready() || !keepout_applied()){
+  if(emergency_stop_ || aborted_ || !locate() || !normal_ready() || !keepout_applied()){
     finish_action(false,false,"rejected","requires_navigation_ready");
     return;
   }
@@ -170,15 +180,11 @@ class Mission : public rclcpp::Node {
     finish_action(false,false,"rejected","robot_not_on_configured_entry_side");
     return;
   }
-  rerouting_=false;
-  recovery_reason_.clear();
   ++clear_generation_;clear_started_=false;clear_count_=0;clear_done_stamp_=0;required_scan_stamp_=0;
-  hnu_tunnel_core::TraverseTimeouts t;t.approach_s=60;t.detect_s=12;t.align_s=20;
-  t.fold_s=15;t.verify_s=8;t.traverse_s=30;t.unfold_s=15;
-  fsm_=std::make_unique<hnu_tunnel_core::TraverseStateMachine>(t);
-  cancel_requested_=false;active_=true;aborted_=false;post_=false;finishing_=false;nav_sent_=false;
+  cancel_requested_=false;active_=true;aborted_=false;post_=false;nav_sent_=false;
+  observation_lost_at_=0;
   nav_done_=false;nav_failed_=false;started_=steady();
-  phase(fsm_->start(steady()).phase);reason_="approach";
+  phase(Phase::kApproach);reason_="approach";
  }
  bool locate(){
   try{
@@ -206,12 +212,14 @@ class Mission : public rclcpp::Node {
   auto epoch=++nav_epoch_;
   rclcpp_action::Client<Nav>::SendGoalOptions opts;
   opts.goal_response_callback=[this,epoch](rclcpp_action::ClientGoalHandle<Nav>::SharedPtr g){
-    if(!g)nav_pending_=false;
+    if(!g){nav_pending_=false;nav_cancel_pending_=false;}
     if(epoch!=nav_epoch_){if(g)nav_->async_cancel_goal(g);return;}
     nav_handle_=g;if(!g)nav_failed_=true;
   };
   opts.result_callback=[this,epoch](const rclcpp_action::ClientGoalHandle<Nav>::WrappedResult& r){
     nav_pending_=false;
+    nav_cancel_pending_=false;
+    nav_velocity_at_=-1e9;
     nav_handle_.reset();
     if(epoch!=nav_epoch_)return;
     nav_done_=r.code==rclcpp_action::ResultCode::SUCCEEDED;
@@ -221,17 +229,24 @@ class Mission : public rclcpp::Node {
  }
  void cancel_nav(){
   ++nav_epoch_;
+  nav_cancel_pending_=nav_pending_;
+  nav_velocity_at_=-1e9;
   if(nav_handle_){try{nav_->async_cancel_goal(nav_handle_);}catch(const rclcpp_action::exceptions::UnknownGoalHandleError&){}}
   nav_handle_.reset();nav_sent_=false;
  }
  void abort(const std::string& why){
   if(aborted_)return;
-  reason_=why;aborted_=true;active_=false;cancel_nav();phase(Phase::kAbort);
-  finish_action(false,false,"abort",why);
+  const bool safe_to_resume=phase_==Phase::kApproach && !emergency_stop_ &&
+    why!="localization_transform_unavailable" && outside_tunnel();
+  reason_=why;aborted_=!safe_to_resume;active_=false;cancel_nav();phase(Phase::kAbort);
+  finish_action(false,safe_to_resume,"abort",why);
  }
  bool observed()const{
-  return steady()-obs_at_<=obs_timeout_ && observation_.detected &&
+  return steady()-obs_at_<=obs_timeout_ && observation_.header.frame_id=="map" &&
+    observation_.tunnel_id==tunnel_id_ && observation_.detected &&
     observation_.geometry_valid && observation_.obstacle_free &&
+    std::isfinite(observation_.center.position.x) &&
+    std::isfinite(observation_.center.position.y) && std::isfinite(observation_.axis_yaw) &&
     observation_.width_m>=width_+0.04 && observation_.clearance_m>=height_+0.01;
  }
  bool navigation_handoff_ready(){
@@ -253,16 +268,6 @@ class Mission : public rclcpp::Node {
   if(clear_count_==2 && scan_stamp_>clear_done_stamp_ && required_scan_stamp_==0)
     required_scan_stamp_=scan_stamp_;
   return required_scan_stamp_>0 && grid_stamp_>=required_scan_stamp_;
- }
- void begin_fallback(const std::string & why){
-  if(rerouting_)return;
-  recovery_reason_=why;
-  recovery_started_=steady();
-  cancel_nav();
-  nav_done_=false;nav_failed_=false;
-  rerouting_=true;
-  phase(Phase::kFallback);
-  reason_=why;
  }
  bool usable_grid(const Grid & grid) const {
   const auto & o=grid.info.origin.orientation;
@@ -314,112 +319,91 @@ class Mission : public rclcpp::Node {
   }
   return any;
  }
- bool rear_clear(){
-  if(!scan_ || !(scan_->angle_increment>0) || scan_->ranges.empty() ||
-     scan_->range_max<=scan_->range_min)return false;
-  const rclcpp::Time stamp(scan_->header.stamp,get_clock()->get_clock_type());
-  const double age=(now()-stamp).seconds();
-  if(age<0 || age>0.25)return false;
-  try{
-    const auto t=tf_.lookupTransform("base_link",scan_->header.frame_id,stamp);
-    const auto & r=t.transform.rotation;
-    const auto & p=t.transform.translation;
-    const tf2::Transform scan_from_base=tf2::Transform(
-      tf2::Quaternion(r.x,r.y,r.z,r.w),tf2::Vector3(p.x,p.y,p.z)).inverse();
-    // Sample across the folded rear footprint and require valid coverage.
-    for(int i=-8;i<=8;++i){
-      const auto point=scan_from_base*tf2::Vector3(-0.52,-lateral_+i*(width_/16),p.z);
-      const double angle=std::atan2(point.y(),point.x());
-      const double distance=std::hypot(point.x(),point.y());
-      bool clear=false;
-      for(int turn=-1;turn<=1;++turn){
-        const double index=(angle+turn*6.283185307179586-scan_->angle_min)/scan_->angle_increment;
-        if(!std::isfinite(index) || index<0 || index>scan_->ranges.size()-1)continue;
-        auto clear_ray=[&](double range){
-          return distance<=scan_->range_max && range>=scan_->range_min && range>distance;
-        };
-        if(clear_ray(scan_->ranges[static_cast<size_t>(std::floor(index))]) &&
-           clear_ray(scan_->ranges[static_cast<size_t>(std::ceil(index))]))clear=true;
-      }
-      if(!clear)return false;
-    }
-    return true;
-  }catch(const tf2::TransformException&){return false;}
- }
  bool outside_tunnel() const {
   return x_<=entry_x_+0.04 || x_>=exit_x_-0.04 || std::abs(y_-center_y_)>outside_half_width_;
  }
- void recover(geometry_msgs::msg::Twist & velocity){
-  if(steady()-recovery_started_>30){abort("recovery_timeout");return;}
-  if(nav_pending_){reason_="recovery_waiting_for_navigation_cancel";return;}
-  if(!state_.unfolded && !state_.folded && !outside_tunnel()){
-    reason_="recovery_waiting_for_known_posture";
-    return;
-  }
-  if(!outside_tunnel()){
-    reason_="recovery_waiting_for_clear_rear";
-    if(state_.folded && std::abs(wrap(heading()-yaw_))<0.08 &&
-       std::abs(y_-folded_y())<0.07 && rear_clear()){
-      reason_="recovery_retreat";
-      velocity.linear.x=-direction_*0.08*std::cos(yaw_);
-      velocity.linear.y=direction_*0.08*std::sin(yaw_);
-    }
-    return;
-  }
-  if(!state_.unfolded){
-    reason_=state_.stopped?"recovery_unfold":"recovery_waiting_for_standstill";
-    return;
-  }
-  if(!state_.stopped || !state_.gimbal_ready){
-    reason_="recovery_waiting_for_normal_posture";
-    return;
-  }
-  phase(Phase::kComplete);
-  reason_="waiting_for_tunnel_keepout";
+ double heading_error() const {
+   const double axis=observation_.axis_yaw-axis_yaw_;
+   return wrap(heading()+std::remainder(axis,std::acos(-1.0))-yaw_);
  }
- Request control_request(bool fresh,const geometry_msgs::msg::Twist & velocity){
-  Request req;
-  req.header.stamp=now();
-  req.phase=static_cast<uint8_t>(phase_);
-  req.explicit_selection=true;
-  req.gimbal_mode=state_.unfolded?Command::GIMBAL_HOLD:Command::GIMBAL_STOW;
-  if(fresh && !state_.fault && !(state_.folded && state_.unfolded) && !aborted_){
-    const bool regular=phase_==Phase::kNormal || phase_==Phase::kApproach ||
-      phase_==Phase::kComplete;
-    if(regular && state_.unfolded && state_.gimbal_ready){
-      req.chassis_mode=normal_mode_;
-      req.gimbal_mode=Command::GIMBAL_AUTO;
-      if((active_ && nav_handle_ && !finishing_) ||
-         (!active_ && keepout_applied() && outside_tunnel() && steady()-localized_at_<0.5))
-        req.source=Command::SOURCE_NAV2;
-    }else if(active_){
-      req.chassis_mode=Command::CHASSIS_NAV_DIRECT;
-      req.gimbal_mode=Command::GIMBAL_STOW;
-      if(phase_==Phase::kDetect || phase_==Phase::kAlign || phase_==Phase::kRestore)
-        req.gimbal_mode=Command::GIMBAL_CENTER;
-      if(phase_==Phase::kFold && state_.stopped &&
-         (state_.centered || last_posture_==Command::POSTURE_FOLD))
-        req.posture_request=Command::POSTURE_FOLD;
-      if((phase_==Phase::kUnfold ||
-          (phase_==Phase::kFallback && outside_tunnel() &&
-           !state_.unfolded)) && state_.stopped)
-        req.posture_request=Command::POSTURE_UNFOLD;
-      const bool has_velocity=velocity.linear.x!=0 || velocity.linear.y!=0 || velocity.angular.z!=0;
-      const bool ready=((phase_==Phase::kDetect || phase_==Phase::kAlign) && state_.centered) ||
-        (phase_==Phase::kRestore && state_.unfolded && state_.centered && state_.gimbal_ready) ||
-        ((phase_==Phase::kTraverse || phase_==Phase::kFallback) && state_.folded);
-      if(ready && has_velocity)req.source=Command::SOURCE_TUNNEL;
-    }
-  }
-  if(req.chassis_mode!=last_chassis_ || req.gimbal_mode!=last_gimbal_ ||
-     req.posture_request!=last_posture_){
-    ++request_id_;
-    last_chassis_=req.chassis_mode;last_gimbal_=req.gimbal_mode;last_posture_=req.posture_request;
-  }
-  req.request_id=request_id_;
-  if(state_.accepted_request_id!=request_id_ || state_.chassis_mode!=req.chassis_mode)
-    req.source=Command::SOURCE_NONE;
-  return req;
+ double lateral_error() const {
+   const auto & center=observation_.center.position;
+   return local_y(center.x,center.y)+direction_*lateral_-y_;
+ }
+ void drive_in_tunnel(geometry_msgs::msg::Twist & velocity, bool forward) const {
+   const double error=heading_error();
+   const double offset=lateral_error();
+   const double vy=forward?bounded(0.8*offset,0.05):
+     (std::abs(error)<0.1 && std::abs(offset)>0.012?bounded(0.8*offset,0.06):0.0);
+   const double vx=forward?direction_*0.10:0.0;
+   velocity.linear.x=std::cos(yaw_)*vx+std::sin(yaw_)*vy;
+   velocity.linear.y=-std::sin(yaw_)*vx+std::cos(yaw_)*vy;
+   velocity.angular.z=std::abs(error)>0.025?bounded(0.8*error,0.3):0.0;
+ }
+ void step(geometry_msgs::msg::Twist & velocity,double time){
+   const double elapsed=time-phase_started_;
+   switch(phase_){
+     case Phase::kApproach:
+       if(nav_failed_ || elapsed>60){abort("approach_navigation_failed");return;}
+       if(nav_done_ && std::hypot(x_-staging_x(),y_-center_y_)>0.12){
+         abort("staging_pose_mismatch");return;
+       }
+       if(nav_done_){
+         nav_velocity_at_=-1e9;
+         fold_requested_=true;
+         phase(Phase::kFold);
+         reason_="fold_wait";
+       }else{
+         navigation(staging_x(),center_y_);
+       }
+       return;
+     case Phase::kFold:
+       if(elapsed>=fold_wait_){phase(Phase::kAlign);reason_="align";}
+       return;
+     case Phase::kAlign:
+       if(elapsed>20){abort("alignment_timeout");return;}
+       if(!observed()){
+         // At the staging point, face the configured entrance to acquire a scan.
+         const double error=wrap(heading()-yaw_);
+         if(near_entry_side() && std::abs(error)>0.025)
+           velocity.angular.z=bounded(0.8*error,0.3);
+         return;
+       }
+       if(std::abs(heading_error())<=0.025 && std::abs(lateral_error())<=0.012){phase(Phase::kTraverse);reason_="traverse";}
+       else drive_in_tunnel(velocity,false);
+       return;
+     case Phase::kTraverse:
+       if(beyond_exit() && std::abs(y_-center_y_-direction_*lateral_)<0.08){
+         fold_requested_=false;
+         phase(Phase::kUnfold);
+         reason_="unfold_wait";
+       }else if(elapsed>30){
+         abort("traverse_timeout");
+       }else if(observed()){
+         observation_lost_at_=0;
+         drive_in_tunnel(velocity,true);
+       }else{
+         if(observation_lost_at_==0)observation_lost_at_=time;
+         if(time-observation_lost_at_>obs_timeout_)abort("observation_lost");
+       }
+       return;
+     case Phase::kUnfold:
+       if(elapsed>=unfold_wait_){phase(Phase::kComplete);reason_="refreshing_navigation_costmaps";}
+       return;
+     case Phase::kComplete:
+       if(!navigation_handoff_ready() || !keepout_applied())return;
+       nav_velocity_at_=-1e9;
+       if(has_final_){
+         post_=true;nav_sent_=false;nav_done_=false;nav_failed_=false;
+       }else{
+         active_=false;
+         reason_="complete";
+         finish_action(true,true,"complete",reason_);
+       }
+       return;
+     default:
+       abort("invalid_tunnel_phase");
+   }
  }
  void tick(){
   if(steady()-lifecycle_check_at_>0.5 && !lifecycle_pending_ && lifecycle_->service_is_ready()){
@@ -429,119 +413,50 @@ class Mission : public rclcpp::Node {
         nav_active_=f.get()->current_state.id==3;lifecycle_pending_=false;
       });
   }
-  geometry_msgs::msg::TwistStamped velocity;
-  velocity.header.stamp=now();velocity.header.frame_id="base_link";
+  geometry_msgs::msg::Twist velocity;
+  const double time=steady();
   const bool localized=locate();
-  const bool fresh=state_.valid && steady()-state_at_<0.5;
-  if(localized)localized_at_=steady();
+  const bool owned_before=owns_velocity();
   if(active_){
-    if(steady()-started_>180)abort("mission_timeout");
-    else if(!fresh || state_.fault || (state_.folded && state_.unfolded))
-      abort("controller_feedback_invalid");
+    if(emergency_stop_)abort("emergency_stop");
     else if(!localized)abort("localization_transform_unavailable");
-    else if(cancel_requested_ && !rerouting_)begin_fallback("cancel_requested");
-    else if(nav_failed_ && post_)abort(rerouting_?"reroute_navigation_failed":"nav2_goal_failed");
-    else if(nav_failed_)begin_fallback("approach_navigation_failed");
-    else if(phase_==Phase::kTraverse && !state_.folded)abort("fold_state_lost_during_traverse");
+    else if(cancel_requested_)abort("cancel_requested");
+    else if(time-started_>180)abort("mission_timeout");
     else if(post_){
-      navigation(0,0,&final_goal_);
-      if(nav_done_)finishing_=true;
-      if(finishing_ && state_.stopped){
-        active_=false;reason_="succeeded";phase(Phase::kNormal);
-      }else reason_=finishing_?"stopping_at_goal":"post_tunnel_navigation";
-    }else if(phase_==Phase::kComplete){
-      if(!navigation_handoff_ready() || !keepout_applied()){
-        if(!aborted_)reason_="refreshing_navigation_costmaps";
-      }else if(!normal_ready() || nav_pending_){
-        reason_="waiting_for_normal_controller_ack";
-      }else if(has_final_){
-        post_=true;nav_sent_=false;nav_done_=false;nav_failed_=false;
+      if(nav_failed_)abort("nav2_goal_failed");
+      else if(nav_done_){
+        active_=false;nav_velocity_at_=-1e9;phase(Phase::kNormal);reason_="succeeded";
       }else{
-        active_=false;
-        reason_=rerouting_?recovery_reason_:"measured_exit_and_unfold";
-        finish_action(!rerouting_,true,rerouting_?"recovered":"complete",reason_);
+        navigation(0,0,&final_goal_);
+        reason_="post_tunnel_navigation";
       }
-    }else if(phase_==Phase::kFallback){
-      recover(velocity.twist);
-    }else{
-      if(phase_==Phase::kApproach)navigation(staging_x(),center_y_);
-      hnu_tunnel_core::TraverseInput in;
-      in.at_staging_pose=nav_done_&&std::hypot(x_-staging_x(),y_-center_y_)<0.12;
-      in.require_restore=true;
-      in.restore_completed=state_.unfolded && state_.centered && state_.stopped &&
-        std::abs(y_-center_y_)<0.012 && std::abs(wrap(heading()-yaw_))<0.025;
-      in.observation_safe=observed();
-      in.observation_available=steady()-obs_at_<=obs_timeout_ &&
-        observation_.detected && observation_.geometry_valid;
-      in.aligned=state_.centered && state_.stopped && state_.accepted_request_id==request_id_ &&
-        std::abs(wrap(heading()-yaw_))<0.025 && std::abs(y_-folded_y())<0.012;
-      const bool ack=state_.accepted_request_id==request_id_;
-      in.fold_target=state_.folded;
-      in.fold_completed=ack&&(phase_==Phase::kUnfold?state_.unfolded:state_.folded);
-      in.fold_fault=state_.fault;
-      // Center beyond roof edge plus the whole collision footprint and margin.
-      in.exited_tunnel=beyond_exit() && std::abs(y_-folded_y())<0.08;
-      auto out=fsm_->step(in,steady());
-      const std::string detail=out.reason;
-      if(out.phase==Phase::kFallback || detail=="unsafe_before_fold" ||
-         detail=="unsafe_during_traverse" || detail=="observation_unavailable_timeout" ||
-         detail=="traverse_timeout" || detail=="fold_timeout"){
-        begin_fallback(detail);
-      }else{
-        phase(out.phase);reason_=detail;
-        if(phase_==Phase::kAbort)abort(detail);
-      }
-      // At staging, turn toward the entrance if the scan cannot see the tunnel yet.
-      if(phase_==Phase::kDetect && state_.unfolded && near_entry_side()){
-        const double heading_error=wrap(heading()-yaw_);
-        if(std::abs(heading_error)>0.025)
-          velocity.twist.angular.z=bounded(0.8*heading_error,0.5);
-      }else if(phase_==Phase::kAlign){
-        const double lateral_error=folded_y()-y_;
-        const double heading_error=wrap(heading()-yaw_);
-        const double world_vy=std::abs(heading_error)<0.1 && std::abs(lateral_error)>0.012?bounded(0.8*lateral_error,0.06):0;
-        velocity.twist.linear.x=std::sin(yaw_)*world_vy;
-        velocity.twist.linear.y=std::cos(yaw_)*world_vy;
-        velocity.twist.angular.z=std::abs(heading_error)>0.025?bounded(0.8*heading_error,0.3):0;
-      }else if(phase_==Phase::kRestore){
-        const double lateral_error=center_y_-y_;
-        const double heading_error=wrap(heading()-yaw_);
-        const double vy=std::abs(lateral_error)>0.012?bounded(.8*lateral_error,.06):0;
-        velocity.twist.linear.x=std::sin(yaw_)*vy;
-        velocity.twist.linear.y=std::cos(yaw_)*vy;
-        velocity.twist.angular.z=std::abs(heading_error)>.025?bounded(.8*heading_error,.25):0;
-      }else if(phase_==Phase::kTraverse && out.allow_traverse){
-        if(!state_.folded)abort("fold_state_lost_during_traverse");
-        else{
-          const double world_vy=bounded(0.8*(folded_y()-y_),0.05);
-          velocity.twist.linear.x=std::cos(yaw_)*direction_*0.10+std::sin(yaw_)*world_vy;
-          velocity.twist.linear.y=-std::sin(yaw_)*direction_*0.10+std::cos(yaw_)*world_vy;
-          velocity.twist.angular.z=bounded(0.8*wrap(heading()-yaw_),0.25);
-        }
-
-      }
-    }
+    }else step(velocity,time);
   }
-  if(aborted_)velocity.twist=geometry_msgs::msg::Twist();
-  std_msgs::msg::Bool ready;
-  ready.data=!active_ && !aborted_ && localized && normal_ready() && keepout_applied() && !nav_pending_;
-  ready_pub_->publish(ready);
-  request_pub_->publish(control_request(fresh,velocity.twist));
+  const bool nav_allowed=localized && keepout_applied() && !nav_cancel_pending_ && !owns_velocity() &&
+    !emergency_stop_ && !owned_before;
+  if(nav_allowed && time-nav_velocity_at_<=0.25)velocity=nav_velocity_;
+  if(aborted_ || emergency_stop_)velocity=geometry_msgs::msg::Twist();
   velocity_pub_->publish(velocity);
+  std_msgs::msg::UInt8 posture;
+  posture.data=fold_requested_?1:0;
+  if(posture_started_ || fold_requested_){
+    posture_started_=true;
+    posture_pub_->publish(posture);
+  }
+  std_msgs::msg::Bool ready;
+  ready.data=!active_ && !aborted_ && localized && normal_ready() &&
+    keepout_applied() && !nav_pending_;
+  ready_pub_->publish(ready);
   std_msgs::msg::String status;
   std::ostringstream os;
-  os<<"{\"active\":"<<(active_?"true":"false")<<",\"rerouting\":"<<(rerouting_?"true":"false")<<",\"phase\":\""
+  os<<"{\"active\":"<<(active_?"true":"false")<<",\"navigation_ready\":"<<(ready.data?"true":"false")<<",\"phase\":\""
     <<hnu_tunnel_core::to_string(phase_)<<"\",\"reason\":\""<<reason_
     <<"\",\"localized\":"<<(localized?"true":"false")<<",\"x\":"<<x_
     <<",\"y\":"<<y_<<",\"yaw\":"<<yaw_<<",\"observation_safe\":"
     <<(observed()?"true":"false")<<",\"width\":"<<observation_.width_m
     <<",\"clearance\":"<<observation_.clearance_m
     <<",\"observation_reason\":\""<<observation_.reason.substr(0,observation_.reason.find(':'))
-    <<"\",\"folded\":"<<(state_.folded?"true":"false")
-    <<",\"unfolded\":"<<(state_.unfolded?"true":"false")
-    <<",\"stopped\":"<<(state_.stopped?"true":"false")
-    <<",\"controller_mode\":"<<static_cast<int>(state_.chassis_mode)
-    <<",\"actual_wz\":"<<state_.velocity.angular.z<<"}";
+    <<"\",\"posture\":"<<static_cast<int>(posture.data)<<"}";
   status.data=os.str();status_pub_->publish(status);
   if(handle_){auto f=std::make_shared<Traverse::Feedback>();
     f->phase=hnu_tunnel_core::to_string(phase_);f->detail=reason_;handle_->publish_feedback(f);}
@@ -551,15 +466,15 @@ class Mission : public rclcpp::Node {
  rclcpp_action::ClientGoalHandle<Nav>::SharedPtr nav_handle_;
  rclcpp_action::Server<Traverse>::SharedPtr action_;
  std::shared_ptr<rclcpp_action::ServerGoalHandle<Traverse>> handle_;
- rclcpp::Publisher<Request>::SharedPtr request_pub_;
- rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr velocity_pub_;
+ rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr posture_pub_;
+ rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr velocity_pub_;
+ rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr nav_velocity_sub_;
+ rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr stop_sub_;
  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr ready_pub_;
- rclcpp::Subscription<State>::SharedPtr state_sub_;
  rclcpp::Subscription<Observation>::SharedPtr obs_sub_;
  rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr goal_sub_;
  rclcpp::TimerBase::SharedPtr timer_;
- std::unique_ptr<hnu_tunnel_core::TraverseStateMachine> fsm_;
  bool cancel_requested_{false};
  rclcpp::Client<lifecycle_msgs::srv::GetState>::SharedPtr lifecycle_;
  bool nav_active_{false},lifecycle_pending_{false};
@@ -570,27 +485,27 @@ class Mission : public rclcpp::Node {
  bool clear_started_{false};int clear_count_{0};uint64_t clear_generation_{0};
  int64_t scan_stamp_{0},grid_stamp_{0},clear_done_stamp_{0},required_scan_stamp_{0};
  double handoff_started_at_{0};
- State state_;Observation observation_;geometry_msgs::msg::PoseStamped final_goal_;
- Phase phase_{Phase::kNormal};uint64_t request_id_{1},nav_epoch_{0};
- bool active_{false},aborted_{false},post_{false},finishing_{false},has_final_{false};
+ Observation observation_;geometry_msgs::msg::PoseStamped final_goal_;
+ Phase phase_{Phase::kNormal};uint64_t nav_epoch_{0};
+ bool active_{false},aborted_{false},post_{false},has_final_{false};
  int direction_{1};
  double keepout_half_length_,keepout_half_width_,outside_half_width_;
- double axis_yaw_{0},localized_at_{-1e9},recovery_started_{0};
- std::string recovery_reason_;
- bool nav_pending_{false};
+ double axis_yaw_{0};
+ bool nav_pending_{false},nav_cancel_pending_{false};
  bool nav_sent_{false},nav_done_{false},nav_failed_{false};
- double state_at_{-1e9},obs_at_{-1e9},started_{0},x_{0},y_{0},yaw_{0};
+ double obs_at_{-1e9},started_{0},x_{0},y_{0},yaw_{0};
  Grid::ConstSharedPtr map_,global_grid_;
  sensor_msgs::msg::LaserScan::ConstSharedPtr scan_;
  rclcpp::Subscription<Grid>::SharedPtr map_sub_;
  rclcpp::Publisher<Grid>::SharedPtr mask_pub_;
  rclcpp::Publisher<FilterInfo>::SharedPtr filter_pub_;
- bool keepout_active_{false},keepout_verified_{false},rerouting_{false};
- int64_t mask_stamp_{0},state_stamp_{-1};
- uint8_t normal_mode_{Command::CHASSIS_SPIN};
- uint8_t last_chassis_{Command::CHASSIS_STOP},last_gimbal_{Command::GIMBAL_HOLD};
- uint8_t last_posture_{Command::POSTURE_KEEP};
+ bool keepout_active_{false},keepout_verified_{false};
+ int64_t mask_stamp_{0};
  int64_t obs_stamp_{-1};std::string tunnel_id_,reason_{"idle"};
+ bool fold_requested_{false},posture_started_{false},emergency_stop_{false};
+ geometry_msgs::msg::Twist nav_velocity_;
+ double nav_velocity_at_{-1e9},phase_started_{0},observation_lost_at_{0};
+ double fold_wait_,unfold_wait_;
  double center_x_,center_y_,lateral_,entry_x_,exit_x_,width_,height_,obs_timeout_;
 };
 }

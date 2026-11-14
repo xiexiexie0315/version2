@@ -34,24 +34,14 @@
 - /scan + 原项目地图 -> AMCL；AMCL map->odom + 测量 odom->base_footprint -> 机器人地图位姿。
 - Nav2（原有全向 PID 路径跟踪插件）-> /navigation/cmd_vel。
 - HNU 点云检测 -> /tunnel/observation；HNU 状态机由 tunnel_mission_node 调用。
-- mission -> /tunnel/control_request、/tunnel/cmd_vel -> navigation_coordinator。
-- 唯一 /robot/control_command -> Gazebo 下位机适配器 -> 底盘/关节执行。
-- 实际 /robot/controller_state（请求编号、模式、速度、归中和折叠状态） -> 协调器与 mission。
+- Nav2 速度经过洞节点仲裁后发布到 `/cmd_vel`。
+- `/tunnel/posture` 使用 `std_msgs/msg/UInt8`，`0` 展开，`1` 折叠。真机串口桥启用 `enable_tunnel_posture` 后以 `0x11` 单字节帧发送，固件需支持相同定义。普通底盘速度沿用 `0x01`。
+- Nav2 到洞前后输出零速并发折叠，等待 `fold_wait_s` 后精对齐。确认完整出洞后停车并发展开，等待 `unfold_wait_s`，刷新代价地图后交回 Nav2。
+- 对齐需要有效洞口观测。穿洞观测失效时停车，持续失效则中止，保持原姿态。过洞流程不依赖底盘速度或机构动作反馈。
 
-NORMAL/APPROACH 使用 Nav2；DETECT 停止小陀螺并请求云台归中；ALIGN 先旋转对齐再横移；FOLD 等实际停稳/归中后折叠。
-折叠前再次要求当前安全观测，避免对齐期间出现的障碍被遗漏。VERIFY 复核新鲜障碍观测和实际折叠；TRAVERSE 使用过洞速度；完全离开洞口才 UNFOLD。
-新增 RESTORE 阶段在展开后归回普通行驶中心线并停稳，避免偏置折叠轨迹直接恢复旋转导致碰墙。
-COMPLETE 显式释放接管，清除动态代价地图并等待新扫描更新，然后重新调用 Nav2 到最终目标。到达后停止。
-阶段转换依赖测量与反馈，不通过固定等待时间宣布动作成功。
-
-收到洞后目标的任务遇到可恢复的过洞失败时，进入 FALLBACK 并保留原目标。车在洞外且已
-展开时直接准备绕行。车在可展开的洞外位置且仍折叠时，停稳后展开。车身仍在洞内时，
-HNU 保持折叠，依据新鲜的后向激光观测退回洞前。展开到位后，任务节点等待 Nav2 的全局
-代价地图应用洞口禁行掩膜，再提交原目标。协调器按任务节点的授权选择速度来源，源切换
-时等待新速度。
-
-停止、自转、底盘直接控制、云台归中/收纳、折叠/展开均经现有结构化消息；没有新增串口字节协议。
-实车可复用 mission/协调器/HNU 逻辑，以真实定位/传感器和真实通信适配器替换仿真部分；下位机必须实现同一反馈契约。
+真机接线时把 `fake_vel_transform.output_cmd_vel_topic` 设为 `/navigation/cmd_vel`，
+由过洞节点唯一发布最终 `/cmd_vel`。小陀螺留在普通导航速度分支，
+定位、TF 和 `fake_vel_transform` 节点全程运行。实测机构动作时间后配置两个等待参数。
 
 ## 仿真的测量边界
 
@@ -70,7 +60,7 @@ HNU 保持折叠，依据新鲜的后向激光观测退回洞前。展开到位�
 
 在独立 ROS 域/IGN 分区启动两次完整场景，提交最终目标，不直接注入阶段：
 1. 正常路线：检查所有过洞阶段、恢复小陀螺、最终停止展开，以及 Gazebo 原始位置到目标误差 < 0.15m。
-2. 洞内实体障碍：检查不进入 TRAVERSE，保持展开并经 FALLBACK 交还 Nav2 尝试绕行。
+2. 布置实体障碍，检查精对齐超时后停车中止，保持折叠。
 
 每次日志和 JSON 报告写入独立 /tmp/hnu_autonomy_validation_*；程序仅清理自己启动的进程。
 可加 --gui 查看验收场景。人为中断或失败应查看 summary.json 和对应 runtime/goal 日志。
