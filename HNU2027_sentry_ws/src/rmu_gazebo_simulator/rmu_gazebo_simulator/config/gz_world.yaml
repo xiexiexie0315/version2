@@ -61,3 +61,12 @@ robots:
     #   y_pose: "6.45"
     #   z_pose: "0.28"
     #   yaw: "3.14"
+
+  rmul_2027_3v3:
+    - name: "hnu2027_sentry"
+      type: "hnu2027_sentry"
+      color: "blue"
+      x_pose: "-4.0"
+      y_pose: "3.5"
+      z_pose: "0.1055"
+      yaw: "0.0"

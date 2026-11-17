@@ -39,8 +39,17 @@ target_link_libraries(LightBarController
 )
 
 
+find_package(ignition-plugin1 REQUIRED COMPONENTS register)
+add_library(DriveWatchdog SHARED plugins/drive_watchdog/DriveWatchdog.cc)
+target_link_libraries(DriveWatchdog
+  ignition-gazebo6::ignition-gazebo6
+  ignition-transport11::core
+  ignition-msgs8::core
+  ignition-plugin1::register
+)
+
 # Install plugins
-install(TARGETS MecanumDrive2 ProjectileShooter LightBarController
+install(TARGETS MecanumDrive2 ProjectileShooter LightBarController DriveWatchdog
     DESTINATION plugins
 )
 

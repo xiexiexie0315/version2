@@ -63,18 +63,24 @@ def launch_setup(context: LaunchContext) -> list:
 
     colorized_output_envvar = SetEnvironmentVariable("RCUTILS_COLORIZED_OUTPUT", "1")
 
+    joint_state_mode = LaunchConfiguration("joint_state_mode").perform(context)
+    joint_state_nodes = []
+    if joint_state_mode != "external":
+        package = "joint_state_publisher_gui" if joint_state_mode == "gui" else "joint_state_publisher"
+        joint_state_nodes.append(Node(
+            package=package,
+            executable=package,
+            name="joint_state_publisher",
+            output="screen",
+            respawn=use_respawn,
+            respawn_delay=2.0,
+            parameters=[configured_params],
+            arguments=["--ros-args", "--log-level", log_level],
+        ))
+
     bringup_cmd_group = GroupAction(
         [
-            Node(
-                package="joint_state_publisher",
-                executable="joint_state_publisher",
-                name="joint_state_publisher",
-                output="screen",
-                respawn=use_respawn,
-                respawn_delay=2.0,
-                parameters=[configured_params],
-                arguments=["--ros-args", "--log-level", log_level],
-            ),
+            *joint_state_nodes,
             Node(
                 package="robot_state_publisher",
                 executable="robot_state_publisher",
@@ -167,6 +173,12 @@ def generate_launch_description():
     ld = LaunchDescription()
 
     # Declare the launch options
+    ld.add_action(DeclareLaunchArgument(
+        "joint_state_mode",
+        default_value="default",
+        choices=["default", "gui", "external"],
+        description="Use default joint states, RViz inspection sliders, or hardware joint feedback",
+    ))
     ld.add_action(declare_namespace_cmd)
     ld.add_action(declare_use_sim_time_cmd)
     ld.add_action(declare_robot_name_cmd)

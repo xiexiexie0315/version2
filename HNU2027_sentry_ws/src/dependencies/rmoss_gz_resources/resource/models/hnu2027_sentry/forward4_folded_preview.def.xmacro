@@ -1,0 +1,150 @@
+<sdf version="1.7">
+  <!--AP214 folded reference. Joint zero is the upright pose selected in RViz; +pi/2 reproduces the STEP pose. Mesh vertices share the assembly origin in meters, Z up.-->
+  <xmacro_define_block name="forward4_folded_preview">
+    <!--RViz geometry: chassis height from mesh minimum; big_yaw, small_yaw and pitch use STEP orientation as zero and preview-only ranges. Sensor poses are CAD assembly datums; optical and data-frame extrinsics require hardware calibration.-->
+    <link name="chassis">
+      <visual name="chassis_visual">
+        <geometry>
+          <mesh>
+            <uri>model://hnu2027_sentry/meshes/forward4_preview_chassis.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <diffuse>0.79215686 0.81960784 0.93333333 1</diffuse>
+        </material>
+      </visual>
+    </link>
+    <link name="upper_platform">
+      <visual name="upper_platform_visual">
+        <geometry>
+          <mesh>
+            <uri>model://hnu2027_sentry/meshes/forward4_preview_upper_platform.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <diffuse>0.79215686 0.81960784 0.93333333 1</diffuse>
+        </material>
+        <pose>0 0 -0.04 0 0 0</pose>
+      </visual>
+    </link>
+    <joint name="big_yaw" type="revolute">
+      <parent>chassis</parent>
+      <child>upper_platform</child>
+      <pose relative_to="chassis">0 0 0.04 0 0 0</pose>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit>
+          <lower>-3.141592653589793</lower>
+          <upper>3.141592653589793</upper>
+          <effort>0</effort>
+          <velocity>1</velocity>
+        </limit>
+      </axis>
+    </joint>
+    <link name="fold_carrier">
+      <visual name="fold_carrier_visual">
+        <geometry>
+          <mesh>
+            <uri>model://hnu2027_sentry/meshes/forward4_preview_fold_carrier.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <diffuse>0.79215686 0.81960784 0.93333333 1</diffuse>
+        </material>
+        <pose>0.00064 -0.096 -0.087 0 0 0</pose>
+      </visual>
+    </link>
+    <joint name="fold_roll" type="revolute">
+      <parent>upper_platform</parent>
+      <child>fold_carrier</child>
+      <pose relative_to="upper_platform">-0.00064 0.096 0.047 -1.570751438 -0.006699900125 0.006699900096</pose>
+      <axis>
+        <xyz>0.99997756 0.00669985 0</xyz>
+        <limit>
+          <lower>0</lower>
+          <upper>1.57079633</upper>
+          <effort>0</effort>
+          <velocity>1</velocity>
+        </limit>
+      </axis>
+    </joint>
+    <link name="small_yaw_link">
+      <visual name="small_yaw_link_visual">
+        <geometry>
+          <mesh>
+            <uri>model://hnu2027_sentry/meshes/forward4_preview_small_yaw_link.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <diffuse>0.79215686 0.81960784 0.93333333 1</diffuse>
+        </material>
+        <pose>0.1237892913 0.03183077837 -0.08723001281 0 0 0</pose>
+      </visual>
+    </link>
+    <joint name="small_yaw" type="revolute">
+      <parent>fold_carrier</parent>
+      <child>small_yaw_link</child>
+      <pose relative_to="fold_carrier">-0.1231492913 -0.1278307784 0.00023001281 0 0 0</pose>
+      <axis>
+        <xyz>0.006707119979 -0.9999758669 0.001811119994</xyz>
+        <limit>
+          <lower>-0.5</lower>
+          <upper>0.5</upper>
+          <effort>0</effort>
+          <velocity>1</velocity>
+        </limit>
+      </axis>
+    </joint>
+    <link name="pitch_link">
+      <visual name="pitch_link_visual">
+        <geometry>
+          <mesh>
+            <uri>model://hnu2027_sentry/meshes/forward4_preview_pitch_link.stl</uri>
+          </mesh>
+        </geometry>
+        <material>
+          <diffuse>0.79215686 0.81960784 0.93333333 1</diffuse>
+        </material>
+        <pose>0.1240188462 0.1067596361 -0.128359243 0 0 0</pose>
+      </visual>
+    </link>
+    <joint name="pitch" type="revolute">
+      <parent>small_yaw_link</parent>
+      <child>pitch_link</child>
+      <pose relative_to="small_yaw_link">-0.00022955492 -0.07492885776 0.04112923023 0 0 0</pose>
+      <axis>
+        <xyz>-0.01786802007 0.001691030007 0.9998389242</xyz>
+        <limit>
+          <lower>-0.35</lower>
+          <upper>0.35</upper>
+          <effort>0</effort>
+          <velocity>1</velocity>
+        </limit>
+      </axis>
+    </joint>
+    <link name="base_footprint" />
+    <joint name="base_to_chassis" type="fixed">
+      <parent>base_footprint</parent>
+      <child>chassis</child>
+      <pose relative_to="base_footprint">0 0 0.05385127664 0 0 0</pose>
+    </joint>
+    <link name="mid360" />
+    <joint name="mid360_joint" type="fixed">
+      <parent>upper_platform</parent>
+      <child>mid360</child>
+      <pose relative_to="upper_platform">0.01586114187 -0.1283388413 0.1009865267 0.1221730445 0 0.006707180268</pose>
+    </joint>
+    <link name="camera_link" />
+    <joint name="camera_link_joint" type="fixed">
+      <parent>pitch_link</parent>
+      <child>camera_link</child>
+      <pose relative_to="pitch_link">-0.0441127891 0.1354805213 0.02698703713 -0.1173241943 1.552847509 -0.09435898642</pose>
+    </joint>
+    <link name="camera_optical_frame" />
+    <joint name="camera_optical_frame_joint" type="fixed">
+      <parent>camera_link</parent>
+      <child>camera_optical_frame</child>
+      <pose relative_to="camera_link">0 0 0 -1.570796327 0 -1.570796327</pose>
+    </joint>
+  </xmacro_define_block>
+</sdf>

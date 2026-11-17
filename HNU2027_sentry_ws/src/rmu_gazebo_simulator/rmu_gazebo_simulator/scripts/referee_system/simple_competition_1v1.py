@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 # Copyright 2021 Zhenpeng Ge
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -50,19 +51,20 @@ def parse_attack_info(attack_str):
 
 
 class GameTimer:
-    def __init__(self):
+    def __init__(self, now):
+        self.now = now
         self.start_time = None
         self.elapsed_time = 0
         self.running = False
 
     def start(self):
         if not self.running:
-            self.start_time = time.time() - self.elapsed_time
+            self.start_time = self.now() - self.elapsed_time
             self.running = True
 
     def stop(self):
         if self.running:
-            self.elapsed_time = time.time() - self.start_time
+            self.elapsed_time = self.now() - self.start_time
             self.running = False
 
     def reset(self):
@@ -72,7 +74,7 @@ class GameTimer:
 
     def get_time(self):
         if self.running:
-            return time.time() - self.start_time
+            return self.now() - self.start_time
         else:
             return self.elapsed_time
 
@@ -138,6 +140,7 @@ class StandardRobot:
 
     def publish_status(self):
         msg = RobotStatus()
+        msg.name = self.robot_name
         msg.max_hp = self.max_hp
         msg.remain_hp = self.remain_hp
         msg.total_projectiles = self.total_projectiles
@@ -156,7 +159,7 @@ class SimpleRefereeSystem:
         self.node.declare_parameter("initial_resources", 200)
         self.referee_game_time = None
         self.last_time = None
-        self.timer = GameTimer()
+        self.timer = GameTimer(lambda: node.get_clock().now().nanoseconds / 1e9)
         # ==========================================
         #   srv
         # ==========================================
@@ -187,13 +190,14 @@ class SimpleRefereeSystem:
         self.referee_cmd_sub = node.create_subscription(
             RefereeCmd, "/referee_system/referee_cmd", self.referee_cmd_callback, 1
         )
-        self.robots = {}
-        self.robots["red_standard_robot1"] = StandardRobot(
-            node=node, robot_name="red_standard_robot1"
-        )
-        self.robots["blue_standard_robot1"] = StandardRobot(
-            node=node, robot_name="blue_standard_robot1"
-        )
+        names = node.declare_parameter(
+            "robot_names", ["red_standard_robot1", "blue_standard_robot1"]
+        ).value
+        teams = node.declare_parameter("robot_teams", ["red", "blue"]).value
+        if len(names) != len(teams) or len(set(names)) != len(names):
+            raise ValueError("Each unique robot name requires a team")
+        self.teams = dict(zip(names, teams))
+        self.robots = {name: StandardRobot(node, name) for name in names}
         self.timer_cb = node.create_timer(0.5, self.timer_cb)
         self.attack_info_sub  # prevent unused variable warning
         self.timer_cb  # prevent unused variable warning
@@ -211,9 +215,9 @@ class SimpleRefereeSystem:
 
     def handle_exchange_ammo(self, request, response):
         # 判断是哪个阵营的机器人发出的请求
-        if "red" in request.robot_name:
+        if self.teams.get(request.robot_name) == "red":
             resources = self.red_resources
-        elif "blue" in request.robot_name:
+        elif self.teams.get(request.robot_name) == "blue":
             resources = self.blue_resources
         else:
             response.success = False
@@ -222,7 +226,10 @@ class SimpleRefereeSystem:
         print("接收到弹丸兑换请求")
         # 检查是否有足够的资源来满足请求
         if request.ammo_amount > 0 and request.ammo_amount <= resources:
-            resources -= request.ammo_amount
+            if self.teams[request.robot_name] == "red":
+                self.red_resources -= request.ammo_amount
+            else:
+                self.blue_resources -= request.ammo_amount
             response.success = True
             response.message = "Ammo exchanged successfully"
             print("弹丸兑换成功")
@@ -280,6 +287,8 @@ class SimpleRefereeSystem:
 
     def timer_cb(self):
         if self.game_over:
+            for robot in self.robots.values():
+                robot.publish_status()
             return
         # print(self.timer.get_time())
         if self.timer.get_time() % 30 < 0.5 and self.timer.get_time() > 29:
@@ -298,11 +307,11 @@ class SimpleRefereeSystem:
         red_survive = False
         blue_survive = False
         for robot_name, robot in self.robots.items():
-            if "red" in robot_name:
+            if self.teams[robot_name] == "red":
                 red_survive = red_survive or robot.survive
-            if "blue" in robot_name:
+            if self.teams[robot_name] == "blue":
                 blue_survive = blue_survive or robot.survive
-        if red_survive is False or blue_survive is False:
+        if {"red", "blue"} <= set(self.teams.values()) and not (red_survive and blue_survive):
             self.game_over = True
         # publish robot status
         for robot in self.robots.values():
@@ -314,7 +323,9 @@ class SimpleRefereeSystem:
             for robot in self.robots.values():
                 robot.enable_power(False)
             for robot_name, robot in self.robots.items():
-                assert robot.initial_tf is not None
+                if robot.initial_tf is None:
+                    self.node.get_logger().warning(f"No initial pose for {robot_name}")
+                    continue
                 msg = TransformStamped()
                 msg.child_frame_id = robot_name
                 msg.transform = robot.initial_tf

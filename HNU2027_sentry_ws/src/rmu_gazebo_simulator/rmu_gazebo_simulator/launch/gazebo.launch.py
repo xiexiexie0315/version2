@@ -21,7 +21,7 @@ from launch.actions import (
     IncludeLaunchDescription,
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, TextSubstitution
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
 
@@ -56,8 +56,11 @@ def generate_launch_description():
             "gz_version": "6",
             "gz_args": [
                 world_sdf_path,
-                TextSubstitution(text=" --gui-config "),
-                ign_config_path,
+                PythonExpression([
+                    "' -r --gui-config ' + ", "repr('", ign_config_path, "')",
+                    " if '", LaunchConfiguration("gui"), "'.lower() == 'true'",
+                    " else ' -r -s --headless-rendering'",
+                ]),
             ],
         }.items(),
     )
@@ -74,6 +77,7 @@ def generate_launch_description():
 
     ld.add_action(declare_world_sdf_path)
     ld.add_action(declare_ign_config_path)
+    ld.add_action(DeclareLaunchArgument("gui", default_value="true"))
     ld.add_action(gazebo)
     ld.add_action(robot_ign_bridge)
 

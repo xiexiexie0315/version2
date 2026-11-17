@@ -12,4 +12,5 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_original_model test/test_original_model.py)
 endif()
 
+ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/gazebo_models.dsv.in")
 ament_package()

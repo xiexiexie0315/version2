@@ -26,7 +26,8 @@ def parse_model_uri(uri):
     if pos == -1:
         return ''
     model_name = tmp_uri[0:pos]
-    model_dir_path = get_model_directory(model_name)
-    if model_dir_path == '':
-        return ''
-    return model_dir_path + tmp_uri[pos:]
+    for resource_path in sdf_paths:
+        candidate = os.path.join(resource_path, tmp_uri)
+        if os.path.isfile(candidate):
+            return candidate
+    return ""
