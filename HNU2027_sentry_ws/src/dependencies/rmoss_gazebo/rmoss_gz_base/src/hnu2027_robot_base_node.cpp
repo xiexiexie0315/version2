@@ -26,7 +26,10 @@ public:
   Hnu2027RobotBaseNode()
   : Node("robot_base")
   {
-    const auto model = "/model/" + declare_parameter<std::string>("robot_name", "hnu2027_sentry");
+    const auto robot_name = declare_parameter<std::string>("robot_name", "hnu2027_sentry");
+    const auto model = "/model/" + robot_name;
+    const auto world_name = declare_parameter<std::string>("world_name", "default");
+    const auto feedback_from_bridge = declare_parameter("feedback_from_bridge", false);
     const auto timeout = declare_parameter("command_timeout", 0.3);
     if (!std::isfinite(timeout) || timeout <= 0.0) {
       throw std::invalid_argument("command_timeout must be finite and positive");
@@ -35,8 +38,10 @@ public:
     const auto folded = declare_parameter("folded_position", 1.5707963267948966);
     const auto tolerance = declare_parameter("fold_tolerance", 0.03);
     drive_ = transport_.Advertise<ignition::msgs::Twist>(model + "/cmd_vel");
-    joint_pub_ = create_publisher<sensor_msgs::msg::JointState>("joint_states", 10);
-    odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("chassis_odometry_gt", 10);
+    if (!feedback_from_bridge) {
+      joint_pub_ = create_publisher<sensor_msgs::msg::JointState>("joint_states", 10);
+      odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("chassis_odometry_gt", 10);
+    }
     posture_pub_ = create_publisher<std_msgs::msg::UInt8>("tunnel/posture_state", 10);
     auto fold = std::make_shared<FoldController>(
       std::make_shared<JointPositionActuator>(transport_, model + "/joint/fold_roll/cmd_pos"),
@@ -45,11 +50,16 @@ public:
       "tunnel/posture", 10, [fold](std_msgs::msg::UInt8::ConstSharedPtr msg) {
         fold->command(msg->data);
       });
-    transport_.Subscribe<ignition::msgs::Model>(model + "/joint_state",
+    const auto joint_state_topic = feedback_from_bridge ?
+      "/world/" + world_name + "/model/" + robot_name + "/joint_state" :
+      model + "/joint_state";
+    transport_.Subscribe<ignition::msgs::Model>(joint_state_topic,
       [this, fold](const ignition::msgs::Model & message) {
         sensor_msgs::msg::JointState state;
         ros_gz_bridge::convert_gz_to_ros(message, state);
-        joint_pub_->publish(state);
+        if (joint_pub_) {
+          joint_pub_->publish(state);
+        }
         for (size_t index = 0; index < state.name.size() && index < state.position.size(); ++index) {
           if (state.name[index] == "fold_roll") {
             std_msgs::msg::UInt8 posture;
@@ -58,11 +68,14 @@ public:
           }
         }
       });
-    transport_.Subscribe<ignition::msgs::Odometry>(model + "/odometry", [this](const ignition::msgs::Odometry & message) {
-        nav_msgs::msg::Odometry odometry;
-        ros_gz_bridge::convert_gz_to_ros(message, odometry);
-        odom_pub_->publish(odometry);
-      });
+    if (!feedback_from_bridge) {
+      transport_.Subscribe<ignition::msgs::Odometry>(
+        model + "/odometry", [this](const ignition::msgs::Odometry & message) {
+          nav_msgs::msg::Odometry odometry;
+          ros_gz_bridge::convert_gz_to_ros(message, odometry);
+          odom_pub_->publish(odometry);
+        });
+    }
 
     velocity_sub_ = create_subscription<geometry_msgs::msg::Twist>(
       "cmd_vel", 10, [this](geometry_msgs::msg::Twist::ConstSharedPtr message) {

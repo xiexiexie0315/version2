@@ -1,7 +1,0 @@
-<?xml version="1.0"?>
-<sdf version="1.7">
-  <xmacro_include uri="model://hnu2027_sentry/forward4_folded_preview.def.xmacro" />
-  <model name="forward4_folded_preview">
-    <xmacro_block name="forward4_folded_preview" />
-  </model>
-</sdf>

@@ -3,14 +3,13 @@ project(hnu2027_sentry_description)
 
 find_package(ament_cmake REQUIRED)
 
-install(DIRECTORY urdf config resource
+install(DIRECTORY urdf config
   DESTINATION share/${PROJECT_NAME}
 )
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
-  ament_add_pytest_test(test_original_model test/test_original_model.py)
+  ament_add_pytest_test(test_sentry_assembly test/test_sentry_assembly.py)
 endif()
 
-ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/gazebo_models.dsv.in")
 ament_package()

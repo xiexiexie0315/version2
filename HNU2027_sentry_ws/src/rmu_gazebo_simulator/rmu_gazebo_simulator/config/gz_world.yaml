@@ -1,4 +1,4 @@
-world: "rmuc_2025"
+world: "rmul_2027_3v3"
 
 robots:
 
@@ -64,7 +64,7 @@ robots:
 
   rmul_2027_3v3:
     - name: "hnu2027_sentry"
-      type: "hnu2027_sentry"
+      type: "sentry"
       color: "blue"
       x_pose: "-4.0"
       y_pose: "3.5"

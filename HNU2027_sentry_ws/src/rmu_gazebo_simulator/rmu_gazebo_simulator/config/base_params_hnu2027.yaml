@@ -1,7 +1,14 @@
 /**:
   ros__parameters:
     use_sim_time: true
+    feedback_from_bridge: true
     command_timeout: 0.3
     unfolded_position: 0.0
     folded_position: 1.5707963267948966
     fold_tolerance: 0.03
+    big_yaw.lower: -3.141592653589793
+    big_yaw.upper: 3.141592653589793
+    small_yaw.lower: -0.5
+    small_yaw.upper: 0.5
+    pitch.lower: -0.35
+    pitch.upper: 0.35

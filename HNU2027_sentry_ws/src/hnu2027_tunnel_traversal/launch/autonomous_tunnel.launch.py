@@ -31,8 +31,8 @@ def start(context):
     model="/model/hnu2027_sentry"
     bridges=[
       model+"/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist",
-      model+"/odometry@nav_msgs/msg/Odometry[ignition.msgs.Odometry",
-      model+"/joint_state@sensor_msgs/msg/JointState[ignition.msgs.Model",
+      "/hnu2027_sentry/odometry@nav_msgs/msg/Odometry[ignition.msgs.Odometry",
+      "/world/autonomy_sim/model/hnu2027_sentry/joint_state@sensor_msgs/msg/JointState[ignition.msgs.Model",
       "/simulation/raw_scan@sensor_msgs/msg/LaserScan[ignition.msgs.LaserScan",
       "/simulation/raw_tunnel_scan/points@sensor_msgs/msg/PointCloud2[ignition.msgs.PointCloudPacked"]
     for joint in ("big_yaw","small_yaw","pitch","fold_roll"):
@@ -44,7 +44,11 @@ def start(context):
       IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(sim,"launch/gazebo.launch.py")),
         launch_arguments={"world_sdf_path":world,"gui":LaunchConfiguration("gui").perform(context)}.items()),
       Node(package="ros_gz_bridge",executable="parameter_bridge",arguments=bridges,output="screen",
-           parameters=[{"use_sim_time":True}]),
+           parameters=[{"use_sim_time":True}],
+           remappings=[
+             ("/hnu2027_sentry/odometry", model+"/odometry"),
+             ("/world/autonomy_sim/model/hnu2027_sentry/joint_state", model+"/joint_state"),
+           ]),
       Node(package="hnu_gazebo_adapter",executable="gazebo_controller_adapter",
            name="gazebo_controller_adapter",output="screen",
            parameters=[os.path.join(share("hnu_gazebo_adapter"),"config/gazebo_adapter.yaml"),

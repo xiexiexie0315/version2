@@ -27,47 +27,6 @@ from sdformat_tools.urdf_generator import UrdfGenerator
 from xmacro.xmacro4sdf import XMLMacro4sdf
 
 
-def hnu_sdf(name, standard_sdf):
-    share = get_package_share_directory("hnu2027_sentry_description")
-    sdf = ET.parse(os.path.join(
-        share, "resource", "models", "hnu2027_sentry", "model.sdf"
-    )).getroot()
-    model = sdf.find("model")
-    model.set("name", name)
-    pose = model.find("pose")
-    if pose is not None:
-        model.remove(pose)
-    for topic in model.findall("plugin/topic"):
-        topic.text = topic.text.replace("/model/hnu2027_sentry/", f"/model/{name}/")
-    mid360 = model.find("link[@name='mid360']")
-    sensors = ET.fromstring(standard_sdf).findall(".//link[@name='front_mid360']/sensor")
-    if len(sensors) != 2:
-        raise ValueError("Expected MID360 lidar and IMU from the RMU XMacro")
-    for sensor in sensors:
-        sensor.find("ignition_frame_id").text = "mid360"
-        mid360.append(sensor)
-    drive = ET.SubElement(model, "plugin", {
-        "filename": "ignition-gazebo-velocity-control-system",
-        "name": "ignition::gazebo::systems::VelocityControl",
-    })
-    ET.SubElement(drive, "topic").text = f"/model/{name}/cmd_vel/velocity_control"
-    watchdog = ET.SubElement(model, "plugin", {
-        "filename": "libDriveWatchdog.so", "name": "rmoss_gz_plugins::DriveWatchdog",
-    })
-    ET.SubElement(watchdog, "topic").text = f"/model/{name}/cmd_vel"
-    odometry = ET.SubElement(model, "plugin", {
-        "filename": "ignition-gazebo-odometry-publisher-system",
-        "name": "ignition::gazebo::systems::OdometryPublisher",
-    })
-    for key, value in {
-        "odom_frame": "odom", "robot_base_frame": "chassis",
-        "dimensions": "3", "odom_publish_frequency": "50",
-        "odom_topic": f"/model/{name}/odometry", "xyz_offset": "0 0 0.143",
-    }.items():
-        ET.SubElement(odometry, key).text = value
-    return ET.tostring(sdf, encoding="unicode")
-
-
 def spawn_robots(context):
     # Map fully qualified names to relative ones so the node's namespace can be prepended.
     # In case of the transforms (tf), currently, there doesn't seem to be a better alternative
@@ -82,13 +41,6 @@ def spawn_robots(context):
         "pb2025_robot_description"
     )
 
-    robot_xmacro_path = os.path.join(
-        pkg_pb2025_robot_description,
-        "resource",
-        "xmacro",
-        "simulation_robot.sdf.xmacro",
-    )
-
     # Get spawn robot init pose
     gz_world_path = LaunchConfiguration("gz_world_path").perform(context) or os.path.join(
         pkg_simulator, "config", "gz_world.yaml"
@@ -101,23 +53,22 @@ def spawn_robots(context):
         os.path.join(pkg_simulator, "resource", "worlds", f"{selected_world}_world.sdf")
     ).getroot().find("world").attrib["name"]
 
-    xmacro = XMLMacro4sdf()
-    xmacro.set_xml_file(robot_xmacro_path)
-
     actions = []
 
     for robot in robots:
-        # Generate SDF from xmacro
-        xmacro.generate({"global_initial_color": robot["color"]})
-        robot_xml = xmacro.to_string()
         robot_type = robot.get("type", "rmua19")
-        if robot_type not in ("rmua19", "hnu2027_sentry"):
+        if robot_type not in ("rmua19", "sentry", "hnu2027_sentry"):
             raise ValueError(f"Unsupported robot type: {robot_type}")
-        is_hnu = robot_type == "hnu2027_sentry"
-        if is_hnu:
-            robot_xml = hnu_sdf(robot["name"], robot_xml)
+        is_hnu = robot_type in ("sentry", "hnu2027_sentry")
+        model_file = "HNU_sentry" if is_hnu else "simulation_robot"
+        xmacro = XMLMacro4sdf()
+        xmacro.set_xml_file(os.path.join(
+            pkg_pb2025_robot_description, "resource", "xmacro", f"{model_file}.sdf.xmacro"
+        ))
+        xmacro.generate({"robot_name": robot["name"], "global_initial_color": robot["color"]})
+        robot_xml = xmacro.to_string()
         bridge_config = os.path.join(
-            pkg_simulator, "config", "ros_gz_bridge_hnu2027.yaml" if is_hnu else "ros_gz_bridge.yaml"
+            pkg_simulator, "config", "ros_gz_bridge.yaml"
         )
         robot_config = os.path.join(
             pkg_simulator, "config", "base_params_hnu2027.yaml" if is_hnu else "base_params.yaml"

@@ -4,5 +4,5 @@ fold_joint: fold_roll
 unfolded_position_rad: 0.0
 folded_position_rad: 1.5707963267948966
 command_topic_pattern: /model/hnu2027_sentry/joint/{joint}/cmd_pos
-feedback_topic: /model/hnu2027_sentry/joint_state
+feedback_topic: /world/coordinator_sim/model/hnu2027_sentry/joint_state
 # Native Gazebo joint controls.

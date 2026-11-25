@@ -10,14 +10,14 @@ def test_real_field_robot_and_lidar_are_composed_without_editing_original(tmp_pa
     r=workspace()
     description=r/"src/hnu2027_sentry_description"
     simulation=r/"src/hnu2027_sentry_simulation"
-    source=description/"resource/models/hnu2027_sentry/model.sdf"
+    source=r/"src/dependencies/rmoss_gz_resources/resource/models/sentry_robot/sentry_body.def.xmacro"
     before=source.read_bytes()
     result=ET.parse(build_world(description,simulation,tmp_path/"world.sdf")).getroot()
     assert source.read_bytes()==before
     world=result.find("world")
     assert world.find("model[@name='rmul_2027_3v3']") is not None
     robot=world.find("model[@name='hnu2027_sentry']")
-    assert len(robot.findall(".//sensor[@type='gpu_lidar']"))==2
+    assert len(robot.findall(".//sensor[@type='gpu_lidar']"))==4
     assert robot.find("joint[@name='fold_roll']").get("type")=="revolute"
     assert world.find("model[@name='navigation_floor']/link/collision") is not None
 

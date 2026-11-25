@@ -1,4 +1,3 @@
-<?xml version='1.0' encoding='utf-8'?>
 <sdf version="1.8">
   <world name="original_model_debug">
     <gravity>0 0 -9.8</gravity>
@@ -9,10 +8,6 @@
     <plugin filename="ignition-gazebo-physics-system" name="ignition::gazebo::systems::Physics" />
     <plugin filename="ignition-gazebo-user-commands-system" name="ignition::gazebo::systems::UserCommands" />
     <plugin filename="ignition-gazebo-scene-broadcaster-system" name="ignition::gazebo::systems::SceneBroadcaster" />
-    <include>
-      <uri>model://hnu2027_sentry</uri>
-      <pose>0 0 0.01 0 0 0</pose>
-    </include>
     <model name="ground">
       <static>true</static>
       <link name="ground_link">
@@ -47,5 +42,9 @@
       <ambient>0.4 0.4 0.4 1</ambient>
       <background>0.19 0.23 0.29 1</background>
     </scene>
+    <plugin filename="ignition-gazebo-sensors-system" name="ignition::gazebo::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="ignition-gazebo-imu-system" name="ignition::gazebo::systems::Imu" />
   </world>
 </sdf>

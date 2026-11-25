@@ -16,3 +16,6 @@ __pycache__
 symlink
 script/*.sh
 sentry_*/
+
+# Shared robot model sources and meshes.
+!src/dependencies/rmoss_gz_resources/resource/models/sentry_robot/

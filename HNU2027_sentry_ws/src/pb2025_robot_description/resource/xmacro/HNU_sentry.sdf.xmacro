@@ -1,0 +1,67 @@
+<?xml version="1.0"?>
+<sdf version="1.7">
+  <xmacro_include uri="model://sentry_robot/sentry_body.def.xmacro" />
+  <xmacro_include uri="model://rplidar_a2/model.sdf.xmacro" />
+  <xmacro_include uri="model://mid360/model.sdf.xmacro" />
+  <xmacro_include uri="model://industrial_camera/model.sdf.xmacro" />
+  <xmacro_define_value name="robot_name" value="HNU_sentry" />
+  <model name="${robot_name}" canonical_link="chassis">
+    <static>false</static>
+    <self_collide>false</self_collide>
+    <xmacro_block name="sentry_body" />
+    <xmacro_block name="rplidar_a2" prefix="front_" parent="chassis" pose="0.155 0 0.18 0 0 0" update_rate="10" samples="400" visualize="true" />
+    <xmacro_block name="livox" prefix="front_" parent="upper_platform" pose="0.01586114187 -0.1283388413 0.1009865267 0.1221730445 0 0.006707180268" update_rate="20" samples="1875" />
+    <xmacro_block name="industrial_camera" prefix="front_" parent="pitch_link" pose="-0.0441127891 0.1354805213 0.02698703713 -0.1173241943 1.552847509 -0.09435898642" update_rate="30" horizontal_fov="1" width="1920" height="1080" />
+    <plugin filename="ignition-gazebo-joint-state-publisher-system" name="ignition::gazebo::systems::JointStatePublisher">
+      </plugin>
+    <plugin filename="ignition-gazebo-joint-position-controller-system" name="ignition::gazebo::systems::JointPositionController">
+      <joint_name>big_yaw</joint_name>
+      <topic>/model/${robot_name}/joint/big_yaw/cmd_pos</topic>
+      <p_gain>120</p_gain>
+      <i_gain>0</i_gain>
+      <d_gain>8</d_gain>
+      <cmd_max>50</cmd_max>
+      <cmd_min>-50</cmd_min>
+    </plugin>
+    <plugin filename="ignition-gazebo-joint-position-controller-system" name="ignition::gazebo::systems::JointPositionController">
+      <joint_name>fold_roll</joint_name>
+      <topic>/model/${robot_name}/joint/fold_roll/cmd_pos</topic>
+      <p_gain>2700</p_gain>
+      <i_gain>0</i_gain>
+      <d_gain>8</d_gain>
+      <cmd_max>50</cmd_max>
+      <cmd_min>-50</cmd_min>
+    </plugin>
+    <plugin filename="ignition-gazebo-joint-position-controller-system" name="ignition::gazebo::systems::JointPositionController">
+      <joint_name>small_yaw</joint_name>
+      <topic>/model/${robot_name}/joint/small_yaw/cmd_pos</topic>
+      <p_gain>120</p_gain>
+      <i_gain>0</i_gain>
+      <d_gain>8</d_gain>
+      <cmd_max>50</cmd_max>
+      <cmd_min>-50</cmd_min>
+    </plugin>
+    <plugin filename="ignition-gazebo-joint-position-controller-system" name="ignition::gazebo::systems::JointPositionController">
+      <joint_name>pitch</joint_name>
+      <topic>/model/${robot_name}/joint/pitch/cmd_pos</topic>
+      <p_gain>120</p_gain>
+      <i_gain>0</i_gain>
+      <d_gain>8</d_gain>
+      <cmd_max>50</cmd_max>
+      <cmd_min>-50</cmd_min>
+    </plugin>
+    <plugin filename="ignition-gazebo-velocity-control-system" name="ignition::gazebo::systems::VelocityControl">
+      <topic>/model/${robot_name}/cmd_vel/velocity_control</topic>
+    </plugin>
+    <plugin filename="libDriveWatchdog.so" name="rmoss_gz_plugins::DriveWatchdog">
+      <topic>/model/${robot_name}/cmd_vel</topic>
+    </plugin>
+    <plugin filename="ignition-gazebo-odometry-publisher-system" name="ignition::gazebo::systems::OdometryPublisher">
+      <odom_frame>odom</odom_frame>
+      <robot_base_frame>base_footprint</robot_base_frame>
+      <dimensions>3</dimensions>
+      <odom_publish_frequency>50</odom_publish_frequency>
+      <odom_topic>/${robot_name}/odometry</odom_topic>
+    </plugin>
+  </model>
+</sdf>

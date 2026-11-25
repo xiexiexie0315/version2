@@ -1,13 +1,13 @@
 <?xml version="1.0"?>
 <sdf version="1.7">
     <!--xmacro_define_block: industrial_camera-->
-    <xmacro_define_block name="industrial_camera" params="prefix parent pose update_rate horizontal_fov width height">
+    <xmacro_define_block name="industrial_camera_named" params="prefix parent pose update_rate horizontal_fov width height link_name optical_frame_name">
         <joint name="${prefix}industrial_camera_joint" type="fixed">
             <pose relative_to="${parent}">${pose}</pose>
             <parent>${parent}</parent>
-            <child>${prefix}industrial_camera</child>
+            <child>${link_name}</child>
         </joint>
-        <link name="${prefix}industrial_camera">
+        <link name="${link_name}">
             <pose relative_to="${prefix}industrial_camera_joint">0 0 0 0 0 0</pose>
             <inertial>
                 <pose>0.025 0 0 0 0 0</pose>
@@ -21,10 +21,11 @@
                 <xmacro_block name="geometry_box" x="0.08" y="0.025" z="0.033" />
             </collision>
             <sensor name="${prefix}industrial_camera" type="camera">
+                <ignition_frame_id>${optical_frame_name}</ignition_frame_id>
                 <always_on>1</always_on>
                 <update_rate>${update_rate}</update_rate>
                 <camera>
-                    <optical_frame_id>${prefix}industrial_camera_optical_frame</optical_frame_id>
+                    <optical_frame_id>${optical_frame_name}</optical_frame_id>
                     <horizontal_fov>${horizontal_fov}</horizontal_fov>
                     <image>
                         <width>${width}</width>
@@ -38,13 +39,16 @@
             </sensor>
         </link>
         <joint name="${prefix}industrial_camera_optical_joint" type="fixed">
-            <pose relative_to="${prefix}industrial_camera">0 0 0 ${-pi/2} 0 ${-pi/2}</pose>
-            <parent>${prefix}industrial_camera</parent>
-            <child>${prefix}industrial_camera_optical_frame</child>
+            <pose relative_to="${link_name}">0 0 0 ${-pi/2} 0 ${-pi/2}</pose>
+            <parent>${link_name}</parent>
+            <child>${optical_frame_name}</child>
         </joint>
-        <link name="${prefix}industrial_camera_optical_frame">
+        <link name="${optical_frame_name}">
             <pose relative_to="${prefix}industrial_camera_optical_joint">0 0 0 0 0 0</pose>
         </link>
+    </xmacro_define_block>
+    <xmacro_define_block name="industrial_camera" params="prefix parent pose update_rate horizontal_fov width height">
+        <xmacro_block name="industrial_camera_named" prefix="${prefix}" parent="${parent}" pose="${pose}" update_rate="${update_rate}" horizontal_fov="${horizontal_fov}" width="${width}" height="${height}" link_name="${prefix}industrial_camera" optical_frame_name="${prefix}industrial_camera_optical_frame" />
     </xmacro_define_block>
     <model name='simple_industrial_camera'>
         <pose>0 0 0.2 0 0 0</pose>

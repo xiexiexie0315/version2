@@ -1,4 +1,4 @@
-"""Compose the actual field and original robot with simulated lidar sensors."""
+"""Compose the field and shared sentry assembly with tunnel lidar sensors."""
 import copy
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -21,7 +21,6 @@ def build_world(description, simulation, destination, block_tunnel=False, lidar_
     robot.find("pose").text = "-4 3.5 0.1055 0 0 0"
     odom = robot.find("plugin[@name='ignition::gazebo::systems::OdometryPublisher']")
     odom.find("odom_frame").text = "odom"
-    ET.SubElement(odom, "xyz_offset").text = "0 0 0.143"
     # CAD collision mesh contains perimeter/obstacles but no floor at these poses.
     ground = ET.SubElement(world, "model", {"name": "navigation_floor"})
     ET.SubElement(ground, "static").text = "true"
@@ -60,7 +59,7 @@ def build_world(description, simulation, destination, block_tunnel=False, lidar_
         for key,value in {"min":"0.08","max":"10","resolution":"0.005"}.items():
             ET.SubElement(rg,key).text=value
     lidar(navlink, "navigation_lidar", "/simulation/raw_scan", False)
-    lidar(robot.find("link[@name='mid360']"), "tunnel_lidar", "/simulation/raw_tunnel_scan", True)
+    lidar(robot.find("link[@name='front_mid360']"), "tunnel_lidar", "/simulation/raw_tunnel_scan", True)
     if block_tunnel:
         obstacle=ET.SubElement(world,"model",{"name":"tunnel_test_obstacle"})
         ET.SubElement(obstacle,"static").text="true"
