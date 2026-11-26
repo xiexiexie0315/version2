@@ -16,6 +16,8 @@
 
 #include <math.h>
 
+#include "terrain_analysis/tunnel_ceiling_filter_ros.hpp"
+
 #include "nav_msgs/msg/odometry.hpp"
 #include "pcl/filters/voxel_grid.h"
 #include "pcl/point_cloud.h"
@@ -27,6 +29,8 @@
 #include "std_msgs/msg/float32.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "tf2_ros/transform_broadcaster.h"
+
+std::unique_ptr<terrain_analysis::TunnelCeilingFilterRos> tunnelCeilingFilter;
 
 double scanVoxelSize = 0.05;
 double decayTime = 2.0;
@@ -147,6 +151,8 @@ void laserCloudHandler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr laser
 
   laserCloud->clear();
   pcl::fromROSMsg(*laserCloud2, *laserCloud);
+  // Remove only configured roof points before voxel averaging and ground estimation.
+  tunnelCeilingFilter->filter(*laserCloud, laserCloud2->header);
 
   pcl::PointXYZI point;
   laserCloudCrop->clear();
@@ -196,6 +202,15 @@ int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
   auto nh = rclcpp::Node::make_shared("terrainAnalysis");
+  try {
+    tunnelCeilingFilter =
+      std::make_unique<terrain_analysis::TunnelCeilingFilterRos>(nh);
+  } catch (const std::exception & error) {
+    RCLCPP_FATAL(nh->get_logger(), "Invalid tunnel configuration: %s", error.what());
+    rclcpp::shutdown();
+    return 1;
+  }
+
 
   nh->declare_parameter<double>("scanVoxelSize", scanVoxelSize);
   nh->declare_parameter<double>("decayTime", decayTime);

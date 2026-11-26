@@ -1,0 +1,30 @@
+# Original RMUL 2027 3v3 world: world origin equals map origin.
+# Independent of the old HNU packages: no runtime dependency on them.
+frame_id: map
+ceiling_filter:
+  enabled: true
+
+tunnels:
+  # Source model: roof centers (+/-2.50, -/+3.50, 0.36),
+  # box size 0.30 x 0.80 x 0.02 m. Physical slab spans z=[0.35, 0.37].
+  # z includes a 5 mm measurement tolerance.
+  # Leave a 1 cm strip at each lateral edge outside the exemption to retain walls.
+  - id: blue_spawn_tunnel
+    ceiling:
+      polygon:
+        - [-2.65, 3.11]
+        - [-2.35, 3.11]
+        - [-2.35, 3.89]
+        - [-2.65, 3.89]
+      min_z: 0.345
+      max_z: 0.375
+
+  - id: red_spawn_tunnel
+    ceiling:
+      polygon:
+        - [2.35, -3.89]
+        - [2.65, -3.89]
+        - [2.65, -3.11]
+        - [2.35, -3.11]
+      min_z: 0.345
+      max_z: 0.375

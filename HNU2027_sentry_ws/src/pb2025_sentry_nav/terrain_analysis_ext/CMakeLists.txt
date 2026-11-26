@@ -31,7 +31,10 @@ find_package(message_filters REQUIRED)
 find_package(pcl_conversions REQUIRED)
 find_package(pcl_ros REQUIRED)
 
+find_package(terrain_analysis REQUIRED)
+
 add_executable(terrainAnalysisExt src/terrainAnalysisExt.cpp)
+target_link_libraries(terrainAnalysisExt terrain_analysis::tunnel_ceiling_filter_ros)
 ament_target_dependencies(
   terrainAnalysisExt
   rclcpp
