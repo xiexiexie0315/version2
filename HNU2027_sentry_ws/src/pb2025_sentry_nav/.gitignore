@@ -21,3 +21,6 @@ __pycache__
 
 pb2025_nav_bringup/map/reality/*.yaml
 pb2025_nav_bringup/map/reality/*.pgm
+
+# Versioned localization prior for the RMUL 2027 simulation scene.
+!pb2025_nav_bringup/pcd/simulation/rmul_2027_3v3.pcd

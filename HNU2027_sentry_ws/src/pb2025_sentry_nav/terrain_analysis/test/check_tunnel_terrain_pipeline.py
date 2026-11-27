@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config/rmul_2027_3v3/ceiling_filter.yaml"
 
 
-def run_case(name, enabled=True, rotated=False, missing_tf=False, red=False):
+def run_case(name, enabled=True, rotated=False, missing_tf=False, opposite=False):
     rclpy.init()
     node = rclpy.create_node("terrain_check_" + name, namespace="/terrain_check")
     result = {}
@@ -41,7 +41,7 @@ def run_case(name, enabled=True, rotated=False, missing_tf=False, red=False):
     ]
     cloud_pub = node.create_publisher(PointCloud2, "/terrain_check/registered_scan", 10)
     odom_pub = node.create_publisher(Odometry, "/terrain_check/lidar_odometry", 10)
-    cx, cy = (2.5, -3.5) if red else (-2.5, 3.5)
+    cx, cy = (2.5, -3.5) if opposite else (-2.5, 3.5)
     angle = 0.7 if rotated else 0.0
     tx, ty, tz = (1.3, -0.8, 0.12) if rotated else (0.0, 0.0, 0.0)
     cosine, sine = math.cos(angle), math.sin(angle)
@@ -175,8 +175,8 @@ if __name__ == "__main__":
     assert CONFIG.exists(), CONFIG
     for args in [
         ("disabled", False, False, False, False),
-        ("blue", True, False, False, False),
-        ("red", True, False, False, True),
+        ("own_tunnel", True, False, False, False),
+        ("enemy_tunnel", True, False, False, True),
         ("rotated_tf", True, True, False, False),
         ("missing_tf", True, False, True, False),
     ]:

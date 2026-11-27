@@ -20,7 +20,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, TextSubstitution
+from launch.substitutions import LaunchConfiguration, PythonExpression, TextSubstitution
 from launch_ros.actions import Node
 from launch_ros.descriptions import ParameterFile
 from nav2_common.launch import RewrittenYaml
@@ -39,6 +39,8 @@ def generate_launch_description():
     prior_pcd_file = LaunchConfiguration("prior_pcd_file")
     use_sim_time = LaunchConfiguration("use_sim_time")
     params_file = LaunchConfiguration("params_file")
+    tunnel_config_file = LaunchConfiguration("tunnel_config_file")
+    tunnel_gate_config_file = LaunchConfiguration("tunnel_gate_config_file")
     autostart = LaunchConfiguration("autostart")
     use_composition = LaunchConfiguration("use_composition")
     use_respawn = LaunchConfiguration("use_respawn")
@@ -58,7 +60,7 @@ def generate_launch_description():
     # Declare the launch arguments
     declare_namespace_cmd = DeclareLaunchArgument(
         "namespace",
-        default_value="red_standard_robot1",
+        default_value="hnu2027_sentry",
         description="Top-level namespace",
     )
 
@@ -70,8 +72,8 @@ def generate_launch_description():
 
     declare_world_cmd = DeclareLaunchArgument(
         "world",
-        default_value="rmuc_2025",
-        description="Select world: 'rmul_2024' or 'rmuc_2024' or 'rmul_2025' or 'rmuc_2025' (map file share the same name as the this parameter)",
+        default_value="rmul_2027_3v3",
+        description="World name; map and prior PCD must match this scene",
     )
 
     declare_map_yaml_cmd = DeclareLaunchArgument(
@@ -164,6 +166,8 @@ def generate_launch_description():
             "prior_pcd_file": prior_pcd_file,
             "use_sim_time": use_sim_time,
             "params_file": params_file,
+            "tunnel_config_file": tunnel_config_file,
+            "tunnel_gate_config_file": tunnel_gate_config_file,
             "autostart": autostart,
             "use_composition": use_composition,
             "use_respawn": use_respawn,
@@ -189,6 +193,26 @@ def generate_launch_description():
     ld.add_action(declare_prior_pcd_file_cmd)
     ld.add_action(declare_use_sim_time_cmd)
     ld.add_action(declare_params_file_cmd)
+    ld.add_action(DeclareLaunchArgument(
+        "tunnel_config_file",
+        default_value=PythonExpression([
+            "'", os.path.join(
+                get_package_share_directory("terrain_analysis"),
+                "config", "rmul_2027_3v3", "ceiling_filter.yaml",
+            ), "' if '", world, "' == 'rmul_2027_3v3' else ''",
+        ]),
+        description="Known-ceiling geometry for the selected 2027 scene",
+    ))
+    ld.add_action(DeclareLaunchArgument(
+        "tunnel_gate_config_file",
+        default_value=PythonExpression([
+            "'", os.path.join(
+                get_package_share_directory("pb_nav2_plugins"),
+                "config", "tunnel_gate", "simulation", "rmul_2027_3v3_tunnel_gates.yaml",
+            ), "' if '", world, "' == 'rmul_2027_3v3' else ''",
+        ]),
+        description="Gate geometry and initial closed policy for the 2027 scene",
+    ))
     ld.add_action(declare_autostart_cmd)
     ld.add_action(declare_use_composition_cmd)
     ld.add_action(declare_rviz_config_file_cmd)

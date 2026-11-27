@@ -34,6 +34,7 @@ def generate_launch_description():
     autostart = LaunchConfiguration("autostart")
     params_file = LaunchConfiguration("params_file")
     tunnel_config_file = LaunchConfiguration("tunnel_config_file")
+    tunnel_gate_config_file = LaunchConfiguration("tunnel_gate_config_file")
     use_composition = LaunchConfiguration("use_composition")
     container_name = LaunchConfiguration("container_name")
     container_name_full = (namespace, "/", container_name)
@@ -51,7 +52,11 @@ def generate_launch_description():
     ]
 
     # Create our own temporary YAML files that include substitutions
-    param_substitutions = {"use_sim_time": use_sim_time, "autostart": autostart}
+    param_substitutions = {
+        "use_sim_time": use_sim_time,
+        "autostart": autostart,
+        "gate_config_file": tunnel_gate_config_file,
+    }
 
     configured_params = ParameterFile(
         RewrittenYaml(
@@ -365,6 +370,11 @@ def generate_launch_description():
         "tunnel_config_file",
         default_value="",
         description="Known-ceiling geometry YAML; empty keeps original terrain perception",
+    ))
+    ld.add_action(DeclareLaunchArgument(
+        "tunnel_gate_config_file",
+        default_value="",
+        description="Tunnel-gate policy YAML for costmap plugins",
     ))
     ld.add_action(declare_autostart_cmd)
     ld.add_action(declare_use_composition_cmd)
