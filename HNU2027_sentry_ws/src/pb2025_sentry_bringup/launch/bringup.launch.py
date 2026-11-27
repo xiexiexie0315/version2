@@ -79,7 +79,7 @@ def generate_launch_description():
 
     declare_robot_name_cmd = DeclareLaunchArgument(
         "robot_name",
-        default_value="pb2025_sentry_robot",
+        default_value="HNU_sentry",
         description="The file name of the robot xmacro to be used",
     )
 
@@ -204,6 +204,7 @@ def generate_launch_description():
             "map": map_yaml_file,
             "prior_pcd_file": prior_pcd_file,
             "namespace": namespace,
+            "robot_name": robot_name,
             "use_sim_time": use_sim_time,
             "params_file": params_file,
             "tunnel_config_file": tunnel_config_file,

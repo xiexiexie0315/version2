@@ -44,14 +44,14 @@ def generate_launch_description():
 
     declare_base_frame = DeclareLaunchArgument(
         "base_frame",
-        default_value="chassis",
+        default_value="base_footprint",
         description="Frame ID for Vehicle Base",
     )
 
     declare_robot_base_frame = DeclareLaunchArgument(
         "robot_base_frame",
-        default_value="gimbal_yaw",
-        description="Frame ID for Gimbal",
+        default_value="upper_platform",
+        description="Frame ID of the navigation upper platform",
     )
 
     start_sensor_scan_generation = Node(

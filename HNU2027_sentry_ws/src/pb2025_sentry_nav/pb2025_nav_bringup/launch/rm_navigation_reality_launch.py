@@ -33,6 +33,7 @@ def generate_launch_description():
 
     # Create the launch configuration variables
     namespace = LaunchConfiguration("namespace")
+    robot_name = LaunchConfiguration("robot_name")
     slam = LaunchConfiguration("slam")
     world = LaunchConfiguration("world")
     map_yaml_file = LaunchConfiguration("map")
@@ -155,6 +156,7 @@ def generate_launch_description():
         launch_arguments={
             "namespace": namespace,
             "use_sim_time": use_sim_time,
+            "robot_name": robot_name,
         }.items(),
     )
 
@@ -206,6 +208,11 @@ def generate_launch_description():
 
     # Declare the launch options
     ld.add_action(declare_namespace_cmd)
+    ld.add_action(DeclareLaunchArgument(
+        "robot_name",
+        default_value="HNU_sentry",
+        description="Robot model file used when use_robot_state_pub is enabled",
+    ))
     ld.add_action(declare_slam_cmd)
     ld.add_action(declare_world_cmd)
     ld.add_action(declare_map_yaml_cmd)
