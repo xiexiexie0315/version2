@@ -18,7 +18,6 @@
 #include <set>
 #include <stdexcept>
 #include <utility>
-#include <yaml-cpp/yaml.h>
 
 namespace terrain_analysis {
 namespace {
@@ -87,52 +86,27 @@ bool contains(const CeilingRegion &region, double x, double y) {
 }
 } // namespace
 
-TunnelCeilingFilter TunnelCeilingFilter::fromFile(const std::string &path) {
+TunnelCeilingFilter
+TunnelCeilingFilter::fromConfig(const CeilingFilterConfig &config) {
   TunnelCeilingFilter result;
-  if (path.empty()) {
-    return result;
-  }
-  const auto document = YAML::LoadFile(path);
-  result.frame_id_ = document["frame_id"].as<std::string>();
+  result.enabled_ = config.enabled;
+  result.frame_id_ = config.frame_id;
+  result.regions_ = config.regions;
   if (result.frame_id_.empty() || result.frame_id_.front() == '/' ||
       result.frame_id_.find_first_of(" \t\r\n") != std::string::npos) {
-    throw std::invalid_argument(
-        "frame_id must be a nonempty TF frame without a leading slash");
-  }
-  result.enabled_ = document["ceiling_filter"]["enabled"].as<bool>();
-  const auto tunnels = document["tunnels"];
-  if (!tunnels || !tunnels.IsSequence()) {
-    throw std::invalid_argument("tunnels must be a sequence");
+    throw std::invalid_argument("ceiling_filter.frame_id must be a nonempty TF "
+                                "frame without a leading slash");
   }
   std::set<std::string> ids;
-  for (const auto &tunnel : tunnels) {
-    CeilingRegion region;
-    region.id = tunnel["id"].as<std::string>();
-    const auto ceiling = tunnel["ceiling"];
-    region.min_z = ceiling["min_z"].as<double>();
-    region.max_z = ceiling["max_z"].as<double>();
-    const auto polygon = ceiling["polygon"];
-    if (!polygon || !polygon.IsSequence()) {
-      throw std::invalid_argument("ceiling.polygon must be a sequence: " +
-                                  region.id);
-    }
-    for (const auto &vertex : polygon) {
-      if (!vertex.IsSequence() || vertex.size() != 2) {
-        throw std::invalid_argument(
-            "Ceiling polygon vertices must be [x, y]: " + region.id);
-      }
-      region.polygon.push_back(
-          {{vertex[0].as<double>(), vertex[1].as<double>()}});
-    }
+  for (const auto &region : result.regions_) {
     validate(region);
     if (!ids.insert(region.id).second) {
       throw std::invalid_argument("Duplicate tunnel id: " + region.id);
     }
-    result.regions_.push_back(std::move(region));
   }
   if (result.enabled_ && result.regions_.empty()) {
     throw std::invalid_argument(
-        "Enabled ceiling filter requires at least one tunnel");
+        "Enabled ceiling filter requires ceiling_filter.tunnel_ids");
   }
   return result;
 }

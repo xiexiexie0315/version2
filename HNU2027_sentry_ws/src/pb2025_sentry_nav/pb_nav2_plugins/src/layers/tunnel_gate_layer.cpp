@@ -14,8 +14,6 @@
 
 #include "pb_nav2_plugins/layers/tunnel_gate_layer.hpp"
 
-#include <yaml-cpp/yaml.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -77,39 +75,44 @@ void validatePolygon(const std::vector<Point> & polygon)
 }
 }  // namespace
 
-void TunnelGateLayer::loadConfig(const std::string & path)
+void TunnelGateLayer::loadParameters()
 {
-  if (path.empty()) {
-    throw std::invalid_argument("Enabled tunnel gate requires gate_config_file");
+  const auto node = node_.lock();
+  if (!node) {
+    throw std::runtime_error("Costmap node expired");
   }
-  const auto document = YAML::LoadFile(path);
-  config_frame_ = document["frame_id"].as<std::string>();
+  declareParameter("frame_id", rclcpp::ParameterValue(std::string("map")));
+  declareParameter("default_open", rclcpp::ParameterValue(false));
+  declareParameter("tunnel_ids", rclcpp::ParameterValue(std::vector<std::string>{}));
+  node->get_parameter(name_ + ".frame_id", config_frame_);
   if (
     config_frame_.empty() || config_frame_.front() == '/' ||
     config_frame_.find_first_of(" \t\r\n") != std::string::npos) {
-    throw std::invalid_argument("Invalid gate frame_id");
+    throw std::invalid_argument(name_ + ".frame_id is invalid");
   }
-  const bool default_open = document["default_open"].as<bool>();
-  const auto tunnels = document["tunnels"];
-  if (!tunnels.IsSequence() || tunnels.size() == 0) {
-    throw std::invalid_argument("tunnels must be a nonempty sequence");
+  bool default_open = false;
+  std::vector<std::string> tunnel_ids;
+  node->get_parameter(name_ + ".default_open", default_open);
+  node->get_parameter(name_ + ".tunnel_ids", tunnel_ids);
+  if (tunnel_ids.empty()) {
+    throw std::invalid_argument(name_ + ".tunnel_ids must not be empty when enabled");
   }
   std::set<std::string> ids;
-  for (const auto & tunnel : tunnels) {
+  for (const auto & id : tunnel_ids) {
     Gate gate;
-    gate.id = tunnel["id"].as<std::string>();
+    gate.id = id;
     if (gate.id.empty() || !ids.insert(gate.id).second) {
       throw std::invalid_argument("Empty or duplicate tunnel id");
     }
-    const auto polygon = tunnel["gate_polygon"];
-    if (!polygon.IsSequence()) {
-      throw std::invalid_argument("gate_polygon must be a sequence");
+    const std::string key = id + ".polygon_xy";
+    declareParameter(key, rclcpp::ParameterValue(std::vector<double>{}));
+    std::vector<double> xy;
+    node->get_parameter(name_ + "." + key, xy);
+    if (xy.size() < 6 || xy.size() % 2 != 0) {
+      throw std::invalid_argument(name_ + "." + key + " must contain at least 3 x,y pairs");
     }
-    for (const auto & p : polygon) {
-      if (!p.IsSequence() || p.size() != 2) {
-        throw std::invalid_argument("Gate vertices must be [x,y]");
-      }
-      gate.polygon.push_back({{p[0].as<double>(), p[1].as<double>()}});
+    for (std::size_t i = 0; i < xy.size(); i += 2) {
+      gate.polygon.push_back({{xy[i], xy[i + 1]}});
     }
     validatePolygon(gate.polygon);
     gate.requested_open = default_open;
@@ -123,8 +126,7 @@ void TunnelGateLayer::onInitialize()
   if (!node) {
     throw std::runtime_error("Costmap node expired");
   }
-  declareParameter("enabled", rclcpp::ParameterValue(true));
-  declareParameter("gate_config_file", rclcpp::ParameterValue(std::string("")));
+  declareParameter("enabled", rclcpp::ParameterValue(false));
   declareParameter("max_transform_age", rclcpp::ParameterValue(0.5));
   node->get_parameter(name_ + ".enabled", enabled_);
   node->get_parameter(name_ + ".max_transform_age", max_transform_age_);
@@ -135,15 +137,7 @@ void TunnelGateLayer::onInitialize()
   if (!enabled_) {
     return;
   }
-  std::string path;
-  node->get_parameter(name_ + ".gate_config_file", path);
-  if (path.empty()) {
-    enabled_ = false;
-    current_ = true;
-    RCLCPP_INFO(node->get_logger(), "Tunnel gate disabled: no scene policy configured");
-    return;
-  }
-  loadConfig(path);
+  loadParameters();
   service_ = node->create_service<Service>(
     "tunnel_gate/set_state",
     std::bind(&TunnelGateLayer::setGate, this, std::placeholders::_1, std::placeholders::_2));

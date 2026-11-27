@@ -19,13 +19,47 @@
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
+#include <utility>
 
 namespace terrain_analysis {
 TunnelCeilingFilterRos::TunnelCeilingFilterRos(
     const rclcpp::Node::SharedPtr &node)
-    : node_(node),
-      filter_(TunnelCeilingFilter::fromFile(
-          node->declare_parameter<std::string>("tunnel_config_file", ""))) {
+    : node_(node) {
+  CeilingFilterConfig config;
+  config.enabled =
+      node->declare_parameter<bool>("ceiling_filter.enabled", false);
+  config.frame_id =
+      node->declare_parameter<std::string>("ceiling_filter.frame_id", "map");
+  const auto ids = node->declare_parameter<std::vector<std::string>>(
+      "ceiling_filter.tunnel_ids", std::vector<std::string>{});
+  for (const auto &id : ids) {
+    if (id.empty()) {
+      throw std::invalid_argument(
+          "ceiling_filter.tunnel_ids contains an empty id");
+    }
+    const std::string prefix = "ceiling_filter." + id + ".";
+    const auto xy = node->declare_parameter<std::vector<double>>(
+        prefix + "polygon_xy", std::vector<double>{});
+    if (xy.size() < 6 || xy.size() % 2 != 0) {
+      throw std::invalid_argument(
+          prefix + "polygon_xy must contain x,y pairs for at least 3 vertices");
+    }
+    CeilingRegion region;
+    region.id = id;
+    for (std::size_t i = 0; i < xy.size(); i += 2) {
+      region.polygon.push_back({{xy[i], xy[i + 1]}});
+    }
+    region.min_z =
+        node->declare_parameter(prefix + "min_z",
+                                rclcpp::ParameterType::PARAMETER_DOUBLE)
+            .get<double>();
+    region.max_z =
+        node->declare_parameter(prefix + "max_z",
+                                rclcpp::ParameterType::PARAMETER_DOUBLE)
+            .get<double>();
+    config.regions.push_back(std::move(region));
+  }
+  filter_ = TunnelCeilingFilter::fromConfig(config);
   if (filter_.enabled()) {
     buffer_ = std::make_unique<tf2_ros::Buffer>(node_->get_clock());
     listener_ = std::make_unique<tf2_ros::TransformListener>(*buffer_);

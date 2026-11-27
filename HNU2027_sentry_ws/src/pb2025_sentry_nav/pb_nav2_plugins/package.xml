@@ -26,8 +26,6 @@
   <depend>nav2_behaviors</depend>
   <depend>pluginlib</depend>
   <depend>pb_rm_interfaces</depend>
-  <depend>yaml_cpp_vendor</depend>
-  <depend>yaml-cpp</depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_cmake_clang_format</test_depend>

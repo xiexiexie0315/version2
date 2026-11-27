@@ -13,7 +13,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(ament_cmake_auto REQUIRED)
 ament_auto_find_build_dependencies()
-find_package(yaml-cpp REQUIRED)
 
 ament_auto_add_library(pb_back_up_frees_space_behavior SHARED
   src/behaviors/back_up_free_space.cpp
@@ -24,7 +23,6 @@ ament_auto_add_library(layers SHARED
   src/layers/tunnel_gate_layer.cpp
 )
 
-target_link_libraries(layers yaml-cpp)
 
 if(BUILD_TESTING)
   set(ament_cmake_clang_format_CONFIG_FILE "${CMAKE_SOURCE_DIR}/.clang-format")
@@ -38,5 +36,5 @@ pluginlib_export_plugin_description_file(nav2_costmap_2d costmap_plugins.xml)
 
 ament_auto_package(
   USE_SCOPED_HEADER_INSTALL_DIR
-  INSTALL_TO_SHARE config docs
+  INSTALL_TO_SHARE docs
 )

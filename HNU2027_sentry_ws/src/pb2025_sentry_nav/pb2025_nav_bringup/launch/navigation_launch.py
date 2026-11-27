@@ -33,8 +33,6 @@ def generate_launch_description():
     use_sim_time = LaunchConfiguration("use_sim_time")
     autostart = LaunchConfiguration("autostart")
     params_file = LaunchConfiguration("params_file")
-    tunnel_config_file = LaunchConfiguration("tunnel_config_file")
-    tunnel_gate_config_file = LaunchConfiguration("tunnel_gate_config_file")
     use_composition = LaunchConfiguration("use_composition")
     container_name = LaunchConfiguration("container_name")
     container_name_full = (namespace, "/", container_name)
@@ -52,11 +50,7 @@ def generate_launch_description():
     ]
 
     # Create our own temporary YAML files that include substitutions
-    param_substitutions = {
-        "use_sim_time": use_sim_time,
-        "autostart": autostart,
-        "gate_config_file": tunnel_gate_config_file,
-    }
+    param_substitutions = {"use_sim_time": use_sim_time, "autostart": autostart}
 
     configured_params = ParameterFile(
         RewrittenYaml(
@@ -128,7 +122,7 @@ def generate_launch_description():
         respawn=use_respawn,
         respawn_delay=2.0,
         arguments=["--ros-args", "--log-level", log_level],
-        parameters=[configured_params, {"tunnel_config_file": tunnel_config_file}],
+        parameters=[configured_params],
     )
 
     start_terrain_analysis_ext_cmd = Node(
@@ -139,7 +133,7 @@ def generate_launch_description():
         respawn=use_respawn,
         respawn_delay=2.0,
         arguments=["--ros-args", "--log-level", log_level],
-        parameters=[configured_params, {"tunnel_config_file": tunnel_config_file}],
+        parameters=[configured_params],
     )
 
     load_nodes = GroupAction(
@@ -366,16 +360,6 @@ def generate_launch_description():
     ld.add_action(declare_namespace_cmd)
     ld.add_action(declare_use_sim_time_cmd)
     ld.add_action(declare_params_file_cmd)
-    ld.add_action(DeclareLaunchArgument(
-        "tunnel_config_file",
-        default_value="",
-        description="Known-ceiling geometry YAML; empty keeps original terrain perception",
-    ))
-    ld.add_action(DeclareLaunchArgument(
-        "tunnel_gate_config_file",
-        default_value="",
-        description="Tunnel-gate policy YAML for costmap plugins",
-    ))
     ld.add_action(declare_autostart_cmd)
     ld.add_action(declare_use_composition_cmd)
     ld.add_action(declare_container_name_cmd)

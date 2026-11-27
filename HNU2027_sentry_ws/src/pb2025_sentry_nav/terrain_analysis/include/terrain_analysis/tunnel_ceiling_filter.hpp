@@ -28,9 +28,15 @@ struct CeilingRegion {
   double max_z;
 };
 
+struct CeilingFilterConfig {
+  bool enabled{false};
+  std::string frame_id{"map"};
+  std::vector<CeilingRegion> regions;
+};
+
 class TunnelCeilingFilter {
 public:
-  static TunnelCeilingFilter fromFile(const std::string &path);
+  static TunnelCeilingFilter fromConfig(const CeilingFilterConfig &config);
   bool excludes(double x, double y, double z) const;
   bool enabled() const { return enabled_; }
   const std::string &frameId() const { return frame_id_; }

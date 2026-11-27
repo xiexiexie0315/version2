@@ -32,12 +32,10 @@ from tf2_ros.static_transform_broadcaster import StaticTransformBroadcaster
 
 NS = "/gate_check"
 NAV = Path(get_package_share_directory("pb2025_nav_bringup"))
-PLUGIN = Path(get_package_share_directory("pb_nav2_plugins"))
 
 
 def main():
     original = yaml.safe_load((NAV / "config/simulation/nav2_params.yaml").read_text())
-    gate_file = PLUGIN / "config/tunnel_gate/simulation/rmul_2027_3v3_tunnel_gates.yaml"
     values = {
         NS + "/map_server": {"ros__parameters": {
             "use_sim_time": False, "yaml_filename": str(NAV/"map/simulation/rmul_2027_3v3.yaml"),
@@ -51,7 +49,6 @@ def main():
         params = original[kind][kind]["ros__parameters"]
         params["use_sim_time"] = False
         params["always_send_full_costmap"] = True
-        params["tunnel_gate_layer"]["gate_config_file"] = str(gate_file)
         params["static_layer"]["map_topic"] = NS + "/map"
         source = "terrain_map_ext" if kind == "global_costmap" else "terrain_map"
         params["intensity_voxel_layer"][source]["topic"] = NS + "/terrain"

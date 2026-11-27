@@ -53,7 +53,6 @@ def generate_launch_description():
     namespace = LaunchConfiguration("namespace")
     use_sim_time = LaunchConfiguration("use_sim_time")
     params_file = LaunchConfiguration("params_file")
-    tunnel_config_file = LaunchConfiguration("tunnel_config_file")
     rviz_config_file = LaunchConfiguration("rviz_config_file")
     use_robot_state_pub = LaunchConfiguration("use_robot_state_pub")
     use_rviz = LaunchConfiguration("use_rviz")
@@ -207,7 +206,6 @@ def generate_launch_description():
             "robot_name": robot_name,
             "use_sim_time": use_sim_time,
             "params_file": params_file,
-            "tunnel_config_file": tunnel_config_file,
             "use_robot_state_pub": use_robot_state_pub,
             "use_rviz": "False",
             "use_composition": use_composition,
@@ -268,11 +266,6 @@ def generate_launch_description():
     ld.add_action(declare_namespace_cmd)
     ld.add_action(declare_use_sim_time_cmd)
     ld.add_action(declare_params_file_cmd)
-    ld.add_action(DeclareLaunchArgument(
-        "tunnel_config_file",
-        default_value="",
-        description="Known-ceiling geometry YAML; empty keeps original terrain perception",
-    ))
     ld.add_action(declare_rviz_config_file_cmd)
     ld.add_action(declare_use_robot_state_pub_cmd)
     ld.add_action(declare_use_rviz_cmd)

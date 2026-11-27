@@ -5,6 +5,8 @@ Run after building both terrain packages and sourcing install/setup.bash:
   python3 <this file>
 """
 import math
+import copy
+import yaml
 import os
 from pathlib import Path
 import subprocess
@@ -16,7 +18,7 @@ os.environ["ROS_DOMAIN_ID"] = "214"
 os.environ["ROS_LOCALHOST_ONLY"] = "1"
 
 import rclpy
-from ament_index_python.packages import get_package_prefix
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import PointCloud2, PointField
@@ -25,8 +27,7 @@ from std_msgs.msg import Header
 from tf2_ros.static_transform_broadcaster import StaticTransformBroadcaster
 
 
-ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "config/rmul_2027_3v3/ceiling_filter.yaml"
+NAV_PARAMS = Path(get_package_share_directory("pb2025_nav_bringup")) / "config/simulation/nav2_params.yaml"
 
 
 def run_case(name, enabled=True, rotated=False, missing_tf=False, opposite=False):
@@ -92,6 +93,15 @@ def run_case(name, enabled=True, rotated=False, missing_tf=False, opposite=False
     processes = []
     with tempfile.TemporaryDirectory(prefix="terrain_pipeline_") as directory:
         logs = []
+        original = yaml.safe_load(NAV_PARAMS.read_text())
+        node_params = {}
+        for package in ("terrain_analysis", "terrain_analysis_ext"):
+            section = copy.deepcopy(original[package])
+            section["ros__parameters"]["use_sim_time"] = False
+            section["ros__parameters"]["ceiling_filter"]["enabled"] = enabled
+            node_params["/terrain_check/" + package] = section
+        parameter_file = Path(directory) / "params.yaml"
+        parameter_file.write_text(yaml.safe_dump(node_params))
         try:
             for package, executable, extras in [
                 ("terrain_analysis", "terrainAnalysis", [
@@ -104,9 +114,9 @@ def run_case(name, enabled=True, rotated=False, missing_tf=False, opposite=False
                 logfile = open(Path(directory) / (package + ".log"), "w")
                 logs.append(logfile)
                 binary = Path(get_package_prefix(package)) / "lib" / package / executable
-                command = [str(binary), *common, *extras]
-                if enabled:
-                    command += ["-p", "tunnel_config_file:=" + str(CONFIG)]
+                command = [str(binary), *common, *extras,
+                           "-r", "__node:=" + package,
+                           "--params-file", str(parameter_file)]
                 processes.append(subprocess.Popen(command, stdout=logfile, stderr=logfile))
             deadline = time.monotonic() + 3.0
             while time.monotonic() < deadline:
@@ -172,7 +182,7 @@ def run_case(name, enabled=True, rotated=False, missing_tf=False, opposite=False
 
 
 if __name__ == "__main__":
-    assert CONFIG.exists(), CONFIG
+    assert NAV_PARAMS.exists(), NAV_PARAMS
     for args in [
         ("disabled", False, False, False, False),
         ("own_tunnel", True, False, False, False),

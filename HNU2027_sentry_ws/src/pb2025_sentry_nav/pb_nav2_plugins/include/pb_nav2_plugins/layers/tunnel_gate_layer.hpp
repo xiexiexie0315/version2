@@ -59,7 +59,7 @@ private:
     bool open;
     uint64_t revision;
   };
-  void loadConfig(const std::string &);
+  void loadParameters();
   void setGate(const std::shared_ptr<Service::Request>, std::shared_ptr<Service::Response>);
   void publishStates();
   static bool intersectsCell(const std::vector<Point> &, double, double, double);

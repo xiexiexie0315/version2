@@ -31,14 +31,11 @@ find_package(message_filters REQUIRED)
 find_package(pcl_conversions REQUIRED)
 find_package(pcl_ros REQUIRED)
 
-find_package(yaml_cpp_vendor REQUIRED)
-find_package(yaml-cpp REQUIRED)
 
 add_library(tunnel_ceiling_filter SHARED src/tunnel_ceiling_filter.cpp)
 target_include_directories(tunnel_ceiling_filter PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
-target_link_libraries(tunnel_ceiling_filter yaml-cpp)
 
 add_library(tunnel_ceiling_filter_ros SHARED src/tunnel_ceiling_filter_ros.cpp)
 target_link_libraries(tunnel_ceiling_filter_ros tunnel_ceiling_filter)
@@ -51,7 +48,7 @@ install(TARGETS tunnel_ceiling_filter tunnel_ceiling_filter_ros
 install(DIRECTORY include/ DESTINATION include)
 ament_export_targets(export_terrain_ceiling_filter HAS_LIBRARY_TARGET)
 ament_export_dependencies(
-  yaml_cpp_vendor yaml-cpp rclcpp std_msgs pcl_ros pcl_conversions tf2 tf2_ros tf2_geometry_msgs)
+  rclcpp std_msgs pcl_ros pcl_conversions tf2 tf2_ros tf2_geometry_msgs)
 
 add_executable(terrainAnalysis src/terrainAnalysis.cpp)
 target_link_libraries(terrainAnalysis tunnel_ceiling_filter_ros)
@@ -71,7 +68,7 @@ ament_target_dependencies(
 
 install(TARGETS terrainAnalysis DESTINATION lib/${PROJECT_NAME})
 
-install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

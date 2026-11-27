@@ -46,8 +46,6 @@ def generate_launch_description():
     prior_pcd_file = LaunchConfiguration("prior_pcd_file")
     use_sim_time = LaunchConfiguration("use_sim_time")
     params_file = LaunchConfiguration("params_file")
-    tunnel_config_file = LaunchConfiguration("tunnel_config_file")
-    tunnel_gate_config_file = LaunchConfiguration("tunnel_gate_config_file")
     autostart = LaunchConfiguration("autostart")
     use_composition = LaunchConfiguration("use_composition")
     use_respawn = LaunchConfiguration("use_respawn")
@@ -192,8 +190,6 @@ def generate_launch_description():
                     "use_sim_time": use_sim_time,
                     "autostart": autostart,
                     "params_file": params_file,
-                    "tunnel_config_file": tunnel_config_file,
-                    "tunnel_gate_config_file": tunnel_gate_config_file,
                     "use_composition": use_composition,
                     "use_respawn": use_respawn,
                     "container_name": "nav2_container",
@@ -216,16 +212,6 @@ def generate_launch_description():
     ld.add_action(declare_prior_pcd_file_cmd)
     ld.add_action(declare_use_sim_time_cmd)
     ld.add_action(declare_params_file_cmd)
-    ld.add_action(DeclareLaunchArgument(
-        "tunnel_config_file",
-        default_value="",
-        description="Known-ceiling geometry YAML; empty keeps original terrain perception",
-    ))
-    ld.add_action(DeclareLaunchArgument(
-        "tunnel_gate_config_file",
-        default_value="",
-        description="Tunnel-gate policy YAML for costmap plugins",
-    ))
     ld.add_action(declare_autostart_cmd)
     ld.add_action(declare_use_composition_cmd)
     ld.add_action(declare_use_respawn_cmd)

@@ -126,6 +126,21 @@ terrain_analysis:
     maxRelZ: 0.5
     disRatioZ: 0.2                      # Z 值的最大最小范围由这两个值决定，但是并不等于这两个值，是有一个比例关系的，距离机器人越远，限定范围就越大，这其中考虑了坡度
 
+    # Known RMUL 2027 ceiling slabs; environmental geometry only.
+    # Roles assume our initial map placement at (-4.0, 3.5).
+    ceiling_filter:
+      enabled: true
+      frame_id: map
+      tunnel_ids: [own_tunnel, enemy_tunnel]
+      own_tunnel:
+        polygon_xy: [-2.65, 3.11, -2.35, 3.11, -2.35, 3.89, -2.65, 3.89]
+        min_z: 0.345
+        max_z: 0.375
+      enemy_tunnel:
+        polygon_xy: [2.35, -3.89, 2.65, -3.89, 2.65, -3.11, 2.35, -3.11]
+        min_z: 0.345
+        max_z: 0.375
+
 terrain_analysis_ext:
   ros__parameters:
     scanVoxelSize: 0.1
@@ -145,6 +160,21 @@ terrain_analysis_ext:
     terrainConnThre: 0.5
     ceilingFilteringThre: 2.0
     localTerrainMapRadius: 4.0
+
+    # Known RMUL 2027 ceiling slabs; environmental geometry only.
+    # Roles assume our initial map placement at (-4.0, 3.5).
+    ceiling_filter:
+      enabled: true
+      frame_id: map
+      tunnel_ids: [own_tunnel, enemy_tunnel]
+      own_tunnel:
+        polygon_xy: [-2.65, 3.11, -2.35, 3.11, -2.35, 3.89, -2.65, 3.89]
+        min_z: 0.345
+        max_z: 0.375
+      enemy_tunnel:
+        polygon_xy: [2.35, -3.89, 2.65, -3.89, 2.65, -3.11, 2.35, -3.11]
+        min_z: 0.345
+        max_z: 0.375
 
 fake_vel_transform:
   ros__parameters:
@@ -423,8 +453,14 @@ local_costmap:
       tunnel_gate_layer:
         plugin: "pb_nav2_costmap_2d::TunnelGateLayer"
         enabled: true
-        gate_config_file: ""
+        frame_id: map
+        default_open: false
         max_transform_age: 0.5
+        tunnel_ids: [own_tunnel, enemy_tunnel]
+        own_tunnel:
+          polygon_xy: [-2.65, 3.1, -2.35, 3.1, -2.35, 3.9, -2.65, 3.9]
+        enemy_tunnel:
+          polygon_xy: [2.35, -3.9, 2.65, -3.9, 2.65, -3.1, 2.35, -3.1]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
@@ -475,8 +511,14 @@ global_costmap:
       tunnel_gate_layer:
         plugin: "pb_nav2_costmap_2d::TunnelGateLayer"
         enabled: true
-        gate_config_file: ""
+        frame_id: map
+        default_open: false
         max_transform_age: 0.5
+        tunnel_ids: [own_tunnel, enemy_tunnel]
+        own_tunnel:
+          polygon_xy: [-2.65, 3.1, -2.35, 3.1, -2.35, 3.9, -2.65, 3.9]
+        enemy_tunnel:
+          polygon_xy: [2.35, -3.9, 2.65, -3.9, 2.65, -3.1, 2.35, -3.1]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
