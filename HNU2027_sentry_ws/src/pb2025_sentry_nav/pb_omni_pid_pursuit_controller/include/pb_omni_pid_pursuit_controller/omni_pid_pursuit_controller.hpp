@@ -16,6 +16,7 @@
 #define PB_OMNI_PID_PURSUIT_CONTROLLER__OMNI_PID_PURSUIT_CONTROLLER_HPP_
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -98,8 +99,8 @@ public:
 
   /**
    * @brief Limits the maximum linear speed of the robot.
-   * @param speed_limit expressed in absolute value (in m/s)
-   * or in percentage from maximum robot speed.
+   * @param speed_limit Nonnegative absolute limit (m/s) or percentage [0, 100].
+   * Zero removes the external limit; invalid requests leave the current limit unchanged.
    * @param percentage Setting speed limit in percentage if true
    * or in absolute values in false case.
    */
@@ -287,6 +288,10 @@ private:
   double use_rotate_to_heading_treshold_;
   double v_linear_min_;
   double v_linear_max_;
+
+  // External limit is separate from normal controller parameters and survives path changes.
+  double speed_limit_{0.0};
+  bool speed_limit_percentage_{false};
   double v_angular_min_;
   double v_angular_max_;
   double min_approach_linear_velocity_;

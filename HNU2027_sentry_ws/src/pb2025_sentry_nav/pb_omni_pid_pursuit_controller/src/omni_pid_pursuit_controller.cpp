@@ -14,6 +14,9 @@
 
 #include "pb_omni_pid_pursuit_controller/omni_pid_pursuit_controller.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 #include "nav2_core/exceptions.hpp"
 #include "nav2_util/geometry_utils.hpp"
 #include "nav2_util/node_utils.hpp"
@@ -160,6 +163,8 @@ void OmniPidPursuitController::configure(
 
   transform_tolerance_ = tf2::durationFromSec(transform_tolerance);
   control_duration_ = 1.0 / control_frequency;
+  speed_limit_ = 0.0;
+  speed_limit_percentage_ = false;
 
   local_path_pub_ = node->create_publisher<nav_msgs::msg::Path>("local_plan", 1);
   carrot_pub_ = node->create_publisher<geometry_msgs::msg::PointStamped>("lookahead_point", 1);
@@ -252,6 +257,14 @@ geometry_msgs::msg::TwistStamped OmniPidPursuitController::computeVelocityComman
 
   applyApproachVelocityScaling(transformed_plan, lin_vel);
 
+  // Limit the resultant planar speed after all original velocity constraints.
+  // The direction and angular command remain those of the original controller.
+  if (speed_limit_ > 0.0) {
+    const double limit =
+      speed_limit_percentage_ ? v_linear_max_ * (speed_limit_ / 100.0) : speed_limit_;
+    lin_vel = std::clamp(lin_vel, -limit, limit);
+  }
+
   // Transform local frame to global frame to use in collision checking
   nav_msgs::msg::Path costmap_frame_local_plan;
 
@@ -279,10 +292,17 @@ geometry_msgs::msg::TwistStamped OmniPidPursuitController::computeVelocityComman
 
 void OmniPidPursuitController::setPlan(const nav_msgs::msg::Path & path) { global_plan_ = path; }
 
-void OmniPidPursuitController::setSpeedLimit(
-  const double & /*speed_limit*/, const bool & /*percentage*/)
+void OmniPidPursuitController::setSpeedLimit(const double & speed_limit, const bool & percentage)
 {
-  RCLCPP_WARN(logger_, "Speed limit is not implemented in this controller.");
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!std::isfinite(speed_limit) || speed_limit < 0.0 || (percentage && speed_limit > 100.0)) {
+    RCLCPP_WARN(logger_, "Ignoring invalid speed limit; keeping the previous limit.");
+    return;
+  }
+
+  // Nav2 defines zero as no external limit, not as a stop command.
+  speed_limit_ = speed_limit;
+  speed_limit_percentage_ = percentage;
 }
 
 nav_msgs::msg::Path OmniPidPursuitController::transformGlobalPlan(

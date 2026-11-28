@@ -20,7 +20,13 @@ if(BUILD_TESTING)
   set(ament_cmake_clang_format_CONFIG_FILE "${CMAKE_SOURCE_DIR}/.clang-format")
   set(ament_cmake_clang_tidy_CONFIG_FILE "${CMAKE_SOURCE_DIR}/.clang-tidy")
   find_package(ament_lint_auto REQUIRED)
-    ament_lint_auto_find_test_dependencies()
+  ament_lint_auto_find_test_dependencies()
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_speed_limit test/test_speed_limit.cpp
+    ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=217
+    TIMEOUT 60
+  )
+  target_link_libraries(test_speed_limit ${PROJECT_NAME})
 endif()
 
 pluginlib_export_plugin_description_file(nav2_core pb_omni_pid_pursuit_controller.xml)
