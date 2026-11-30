@@ -2,6 +2,11 @@
 # robot_name and world_name are supplied by the launcher. This does not switch its backend.
 /**:
   ros__parameters:
+    # Startup module selection; omitted switches default to true for legacy PB robots.
+    modules:
+      chassis: true
+      gimbal: false
+      shooter: false
     gimbal_encoder:
       yaw_joint_names: [big_yaw]
     gz_topics:

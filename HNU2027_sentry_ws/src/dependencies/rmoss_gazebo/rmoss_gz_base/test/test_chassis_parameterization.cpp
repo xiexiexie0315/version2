@@ -201,7 +201,9 @@ TEST_F(EncoderParameters, EmptyJointConfigurationIsRejected)
 class BaseParameters : public ::testing::Test
 {
 protected:
-  void createBase(bool override_topic, bool override_joint_names)
+  void createBase(
+    bool override_topic, bool override_joint_names,
+    const std::vector<rclcpp::Parameter> & module_parameters = {})
   {
     robot_ = uniqueName();
     default_topic_ = "/" + robot_ + "/cmd_vel";
@@ -221,6 +223,7 @@ protected:
       parameters.emplace_back(
         "gimbal_encoder.yaw_joint_names", std::vector<std::string>{"big_yaw"});
     }
+    parameters.insert(parameters.end(), module_parameters.begin(), module_parameters.end());
     options.parameter_overrides(parameters);
 
     // Exercise the real PB node, controllers and Gazebo actuator on isolated transports.
@@ -245,6 +248,44 @@ protected:
           }));
     }
     joint_pub_ = transport_.Advertise<ignition::msgs::Model>(joint_topic_);
+  }
+
+  void expectModuleInterfaces(bool chassis, bool gimbal, bool shooter)
+  {
+    // Power remains available for the modules that are present.
+    ASSERT_TRUE(
+      waitUntil(
+        [&]() {
+          return driver_->count_subscribers("/referee_system/" + robot_ + "/enable_power") == 1;
+        }));
+    ASSERT_TRUE(
+      waitUntil(
+        [&]() {
+          const auto prefix = "/" + robot_ + "/";
+          return driver_->count_subscribers(prefix + "cmd_vel") == (chassis ? 1u : 0u) &&
+          driver_->count_subscribers(prefix + "robot_base/chassis_cmd") ==
+          (chassis ? 1u : 0u) &&
+          driver_->count_subscribers(prefix + "robot_base/gimbal_cmd") ==
+          (gimbal ? 1u : 0u) &&
+          driver_->count_subscribers(prefix + "cmd_gimbal_joint") == (gimbal ? 1u : 0u) &&
+          driver_->count_publishers(prefix + "robot_base/gimbal_state") ==
+          (gimbal ? 1u : 0u) &&
+          driver_->count_subscribers(prefix + "robot_base/shoot_cmd") ==
+          (shooter ? 1u : 0u) &&
+          driver_->count_subscribers(prefix + "cmd_shoot") == (shooter ? 1u : 0u) &&
+          driver_->count_subscribers("/referee_system/" + robot_ + "/robot_status") ==
+          (shooter ? 1u : 0u);
+        })) << "ROS interfaces do not match the selected modules";
+  }
+
+  void exerciseRefereeCallbacks()
+  {
+    auto power = std::make_shared<std_msgs::msg::Bool>();
+    power->data = false;
+    base_->enable_power_cb(power);
+    power->data = true;
+    base_->enable_power_cb(power);
+    base_->robot_status_cb(std::make_shared<rmoss_interfaces::msg::RobotStatus>());
   }
 
   void expectCommand(
@@ -315,6 +356,7 @@ protected:
 TEST_F(BaseParameters, DefaultsPreserveLegacyOutputTopicAndYawConversion)
 {
   createBase(false, false);
+  expectModuleInterfaces(true, true, true);
   ignition::msgs::Model feedback;
   addJoint(feedback, "gimbal_yaw_joint", 0.2, 0.0);
   addJoint(feedback, "gimbal_yaw_odom_joint", 0.3, 0.0);
@@ -337,6 +379,69 @@ TEST_F(BaseParameters, ConfiguredTopicAndBigYawUseExistingCoordinateConversion)
     expectCommand(feedback, 1.0, 0.0, 0.2, std::cos(angle), std::sin(angle));
   }
   EXPECT_EQ(default_samples_.load(), 0u);
+}
+
+TEST_F(BaseParameters, ChassisOnlyKeepsBigYawConversionWithOtherModulesDisabled)
+{
+  createBase(
+    true, true,
+    {rclcpp::Parameter("modules.chassis", true),
+      rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false)});
+  expectModuleInterfaces(true, false, false);
+  exerciseRefereeCallbacks();
+  expectModuleInterfaces(true, false, false);
+  for (const double angle : {0.0, kPi / 2.0, -kPi / 2.0}) {
+    SCOPED_TRACE(angle);
+    ignition::msgs::Model feedback;
+    addJoint(feedback, "big_yaw", angle, 0.0);
+    expectCommand(feedback, 1.0, 0.0, 0.2, std::cos(angle), std::sin(angle));
+  }
+}
+
+TEST_F(BaseParameters, AllModulesCanBeOmittedWithoutPowerRecreatingThem)
+{
+  createBase(
+    true, true,
+    {rclcpp::Parameter("modules.chassis", false),
+      rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false)});
+  expectModuleInterfaces(false, false, false);
+  exerciseRefereeCallbacks();
+  geometry_msgs::msg::Twist command;
+  command.linear.x = 1.0;
+  for (int i = 0; i < 10; ++i) {
+    command_pub_->publish(command);
+    executor_.spin_some();
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  expectModuleInterfaces(false, false, false);
+  std::lock_guard<std::mutex> lock(mutex_);
+  EXPECT_EQ(samples_, 0u);
+}
+
+TEST_F(BaseParameters, GimbalCanRunWithoutChassisOrShooter)
+{
+  createBase(
+    true, false,
+    {rclcpp::Parameter("modules.chassis", false),
+      rclcpp::Parameter("modules.gimbal", true),
+      rclcpp::Parameter("modules.shooter", false)});
+  expectModuleInterfaces(false, true, false);
+  exerciseRefereeCallbacks();
+  expectModuleInterfaces(false, true, false);
+}
+
+TEST_F(BaseParameters, ShooterCanRunWithoutChassisOrGimbal)
+{
+  createBase(
+    true, false,
+    {rclcpp::Parameter("modules.chassis", false),
+      rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", true)});
+  expectModuleInterfaces(false, false, true);
+  exerciseRefereeCallbacks();
+  expectModuleInterfaces(false, false, true);
 }
 
 }  // namespace

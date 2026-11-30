@@ -34,6 +34,10 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
   node_->get_parameter("robot_name", robot_name);
   node_->get_parameter("world_name", world_name);
   node_->get_parameter("use_odometry", use_odometry);
+  // Module selection is applied at startup; defaults preserve the original PB base.
+  const bool enable_chassis = node_->declare_parameter<bool>("modules.chassis", true);
+  const bool enable_gimbal = node_->declare_parameter<bool>("modules.gimbal", true);
+  const bool enable_shooter = node_->declare_parameter<bool>("modules.shooter", true);
   is_red_ = (robot_name.find("blue") == std::string::npos);
   // ign topic string
   node_->declare_parameter<std::string>(
@@ -47,28 +51,31 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
   std::string gz_gimbal_imu_topic = "/world/" + world_name + "/model/" + robot_name +
     "/link/gimbal_pitch/sensor/gimbal_imu/imu";
   std::string gz_light_bar_cmd_topic = "/" + robot_name + "/color/set_state";
-  // create hardware moudule
-  // Actuator
-  chassis_actuator_ = std::make_shared<rmoss_gz_base::IgnChassisActuator>(
-    node_, gz_node_, gz_chassis_cmd_topic);
-  gimbal_vel_actuator_ = std::make_shared<rmoss_gz_base::IgnGimbalActuator>(
-    node_, gz_node_, gz_pitch_cmd_topic, gz_yaw_cmd_topic);
-  shoot_actuator_ = std::make_shared<rmoss_gz_base::IgnShootActuator>(
-    node_, gz_node_, robot_name, "small_shooter");
+  // Chassis conversion still needs encoder feedback when gimbal control is disabled.
+  if (enable_chassis) {
+    chassis_actuator_ = std::make_shared<rmoss_gz_base::IgnChassisActuator>(
+      node_, gz_node_, gz_chassis_cmd_topic);
+    gz_gimbal_encoder_ = std::make_shared<rmoss_gz_base::IgnGimbalEncoder>(
+      node_, gz_node_, gz_joint_state_topic);
+    chassis_controller_ = std::make_shared<rmoss_gz_base::ChassisController>(
+      node_, chassis_actuator_, gz_gimbal_encoder_->get_position_sensor());
+  }
+  if (enable_gimbal) {
+    gimbal_vel_actuator_ = std::make_shared<rmoss_gz_base::IgnGimbalActuator>(
+      node_, gz_node_, gz_pitch_cmd_topic, gz_yaw_cmd_topic);
+    gz_gimbal_imu_ = std::make_shared<rmoss_gz_base::IgnGimbalImu>(
+      node_, gz_node_, gz_gimbal_imu_topic);
+    gimbal_controller_ = std::make_shared<rmoss_gz_base::GimbalController>(
+      node_, gimbal_vel_actuator_, gz_gimbal_imu_->get_position_sensor());
+  }
+  if (enable_shooter) {
+    shoot_actuator_ = std::make_shared<rmoss_gz_base::IgnShootActuator>(
+      node_, gz_node_, robot_name, "small_shooter");
+    shooter_controller_ = std::make_shared<rmoss_gz_base::ShooterController>(
+      node_, shoot_actuator_, "small_shooter_controller");
+  }
   gz_light_bar_cmd_ = std::make_shared<rmoss_gz_base::IgnLightBarCmd>(
     gz_node_, gz_light_bar_cmd_topic);
-  // sensor wrapper
-  gz_gimbal_encoder_ = std::make_shared<rmoss_gz_base::IgnGimbalEncoder>(
-    node_, gz_node_, gz_joint_state_topic);
-  gz_gimbal_imu_ = std::make_shared<rmoss_gz_base::IgnGimbalImu>(
-    node_, gz_node_, gz_gimbal_imu_topic);
-  // create controller and publisher
-  chassis_controller_ = std::make_shared<rmoss_gz_base::ChassisController>(
-    node_, chassis_actuator_, gz_gimbal_encoder_->get_position_sensor());
-  gimbal_controller_ = std::make_shared<rmoss_gz_base::GimbalController>(
-    node_, gimbal_vel_actuator_, gz_gimbal_imu_->get_position_sensor());
-  shooter_controller_ = std::make_shared<rmoss_gz_base::ShooterController>(
-    node_, shoot_actuator_, "small_shooter_controller");
   // odometry
   if (use_odometry) {
     gz_chassis_odometry_ = std::make_shared<rmoss_gz_base::IgnOdometry>(
@@ -78,18 +85,26 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
   }
   //
   using namespace std::placeholders;
-  std::string robot_status_topic = "/referee_system/" + robot_name + "/robot_status";
-  robot_status_sub_ = node_->create_subscription<rmoss_interfaces::msg::RobotStatus>(
-    robot_status_topic, 10, std::bind(&Rmua19RobotBaseNode::robot_status_cb, this, _1));
+  if (shoot_actuator_) {
+    std::string robot_status_topic = "/referee_system/" + robot_name + "/robot_status";
+    robot_status_sub_ = node_->create_subscription<rmoss_interfaces::msg::RobotStatus>(
+      robot_status_topic, 10, std::bind(&Rmua19RobotBaseNode::robot_status_cb, this, _1));
+  }
   std::string enable_power_topic = "/referee_system/" + robot_name + "/enable_power";
   enable_power_sub_ = node_->create_subscription<std_msgs::msg::Bool>(
     enable_power_topic, 10, std::bind(&Rmua19RobotBaseNode::enable_power_cb, this, _1));
   // enable actuator and sensor
-  chassis_actuator_->enable(true);
-  gimbal_vel_actuator_->enable(true);
-  shoot_actuator_->enable(true);
-  gz_gimbal_encoder_->enable(true);
-  gz_gimbal_imu_->enable(true);
+  if (chassis_actuator_) {
+    chassis_actuator_->enable(true);
+    gz_gimbal_encoder_->enable(true);
+  }
+  if (gimbal_vel_actuator_) {
+    gimbal_vel_actuator_->enable(true);
+    gz_gimbal_imu_->enable(true);
+  }
+  if (shoot_actuator_) {
+    shoot_actuator_->enable(true);
+  }
   if (use_odometry) {
     gz_chassis_odometry_->enable(true);
   }
@@ -98,6 +113,9 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
 void Rmua19RobotBaseNode::robot_status_cb(
   const rmoss_interfaces::msg::RobotStatus::SharedPtr msg)
 {
+  if (!shoot_actuator_) {
+    return;
+  }
   int remain_num = msg->total_projectiles - msg->used_projectiles;
   if (remain_num < 0) {
     remain_num = 0;
@@ -107,11 +125,18 @@ void Rmua19RobotBaseNode::robot_status_cb(
 
 void Rmua19RobotBaseNode::enable_power_cb(const std_msgs::msg::Bool::SharedPtr msg)
 {
+  // Only touch modules that were created; power-on does not enable omitted modules.
+  if (chassis_actuator_) {
+    chassis_actuator_->enable(msg->data);
+  }
+  if (gimbal_vel_actuator_) {
+    gimbal_vel_actuator_->enable(msg->data);
+  }
+  if (shoot_actuator_) {
+    shoot_actuator_->enable(msg->data);
+  }
   if (msg->data) {
     // enable power
-    chassis_actuator_->enable(true);
-    gimbal_vel_actuator_->enable(true);
-    shoot_actuator_->enable(true);
     if (is_red_) {
       gz_light_bar_cmd_->set_state(1);
     } else {
@@ -119,9 +144,6 @@ void Rmua19RobotBaseNode::enable_power_cb(const std_msgs::msg::Bool::SharedPtr m
     }
   } else {
     // disable power
-    chassis_actuator_->enable(false);
-    gimbal_vel_actuator_->enable(false);
-    shoot_actuator_->enable(false);
     gz_light_bar_cmd_->set_state(0);
   }
 }
