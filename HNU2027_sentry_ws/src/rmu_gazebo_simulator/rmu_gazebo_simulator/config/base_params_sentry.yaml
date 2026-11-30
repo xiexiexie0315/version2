@@ -1,0 +1,8 @@
+# Chassis wiring overrides for this model instance; load explicitly with the PB base.
+# robot_name and world_name are supplied by the launcher. This does not switch its backend.
+/**:
+  ros__parameters:
+    gimbal_encoder:
+      yaw_joint_names: [big_yaw]
+    gz_topics:
+      chassis_cmd: /model/hnu2027_sentry/cmd_vel

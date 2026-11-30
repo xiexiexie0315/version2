@@ -14,7 +14,9 @@
 
 #include "rmoss_gz_base/gz_gimbal_encoder.hpp"
 
+#include <algorithm>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <cmath>
 
@@ -28,9 +30,21 @@ IgnGimbalEncoder::IgnGimbalEncoder(
   const std::string & gz_joint_state_topic)
 : node_(node), gz_node_(gz_node)
 {
-  gz_node_->Subscribe(gz_joint_state_topic, &IgnGimbalEncoder::gz_Joint_state_cb, this);
+  const std::string parameter_name = "gimbal_encoder.yaw_joint_names";
+  if (!node_->has_parameter(parameter_name)) {
+    node_->declare_parameter<std::vector<std::string>>(
+      parameter_name, {"gimbal_yaw_odom_joint", "gimbal_yaw_joint"});
+  }
+  node_->get_parameter(parameter_name, yaw_joint_names_);
+  if (yaw_joint_names_.empty() || std::any_of(
+      yaw_joint_names_.begin(), yaw_joint_names_.end(),
+      [](const std::string & name) {return name.empty();}))
+  {
+    throw std::invalid_argument(parameter_name + " must contain nonempty joint names");
+  }
   position_sensor_ = std::make_shared<DataSensor<rmoss_interfaces::msg::Gimbal>>();
   velocity_sensor_ = std::make_shared<DataSensor<rmoss_interfaces::msg::Gimbal>>();
+  gz_node_->Subscribe(gz_joint_state_topic, &IgnGimbalEncoder::gz_Joint_state_cb, this);
 }
 
 void IgnGimbalEncoder::gz_Joint_state_cb(const ignition::msgs::Model & msg)
@@ -44,15 +58,20 @@ void IgnGimbalEncoder::gz_Joint_state_cb(const ignition::msgs::Model & msg)
       position.pitch += msg.joint(i).axis1().position();
       velocity.pitch += msg.joint(i).axis1().velocity();
     }
-    if (msg.joint(i).name().find("gimbal_yaw_odom_joint") != std::string::npos) {
-      position.yaw += msg.joint(i).axis1().position();
-      velocity.yaw += msg.joint(i).axis1().velocity();
-    }
     if (msg.joint(i).name().find("gimbal_pitch_joint") != std::string::npos) {
       position.pitch += msg.joint(i).axis1().position();
       velocity.pitch += msg.joint(i).axis1().velocity();
     }
-    if (msg.joint(i).name().find("gimbal_yaw_joint") != std::string::npos) {
+    // Gazebo may qualify a joint name as model::joint; accept either spelling.
+    const auto & full_name = msg.joint(i).name();
+    const auto separator = full_name.rfind("::");
+    const auto joint_name = separator == std::string::npos ?
+      full_name : full_name.substr(separator + 2);
+    if (std::find(yaw_joint_names_.begin(), yaw_joint_names_.end(), full_name) !=
+      yaw_joint_names_.end() ||
+      std::find(yaw_joint_names_.begin(), yaw_joint_names_.end(), joint_name) !=
+      yaw_joint_names_.end())
+    {
       position.yaw += msg.joint(i).axis1().position();
       velocity.yaw += msg.joint(i).axis1().velocity();
     }

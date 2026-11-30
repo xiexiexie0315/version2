@@ -119,7 +119,19 @@ install(PROGRAMS
 # test
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
+  # Load GoogleTest definitions in cppcheck for the fixture-based tests.
+  list(APPEND AMENT_LINT_AUTO_EXCLUDE ament_cmake_cppcheck)
   ament_lint_auto_find_test_dependencies()
+  find_package(ament_cmake_cppcheck REQUIRED)
+  ament_cppcheck(LIBRARIES googletest)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_chassis_parameterization test/test_chassis_parameterization.cpp
+    SKIP_LINKING_MAIN_LIBRARIES
+    ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=219 IGN_PARTITION=pb_chassis_parameterization_test
+    TIMEOUT 90
+  )
+  ament_target_dependencies(test_chassis_parameterization ${dependencies})
+  target_link_libraries(test_chassis_parameterization ${PROJECT_NAME})
 endif()
 
 ament_export_targets(${PROJECT_NAME} HAS_LIBRARY_TARGET)

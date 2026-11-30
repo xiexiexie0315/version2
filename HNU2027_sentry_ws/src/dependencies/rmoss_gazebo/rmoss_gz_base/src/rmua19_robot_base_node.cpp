@@ -36,7 +36,10 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
   node_->get_parameter("use_odometry", use_odometry);
   is_red_ = (robot_name.find("blue") == std::string::npos);
   // ign topic string
-  std::string gz_chassis_cmd_topic = "/" + robot_name + "/cmd_vel";
+  node_->declare_parameter<std::string>(
+    "gz_topics.chassis_cmd", "/" + robot_name + "/cmd_vel");
+  std::string gz_chassis_cmd_topic;
+  node_->get_parameter("gz_topics.chassis_cmd", gz_chassis_cmd_topic);
   std::string gz_pitch_cmd_topic = "/model/" + robot_name + "/joint/gimbal_pitch_joint/cmd_vel";
   std::string gz_yaw_cmd_topic = "/model/" + robot_name + "/joint/gimbal_yaw_joint/cmd_vel";
   std::string gz_joint_state_topic = "/world/" + world_name + "/model/" + robot_name +
