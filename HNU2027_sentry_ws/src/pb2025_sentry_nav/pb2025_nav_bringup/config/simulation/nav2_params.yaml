@@ -196,6 +196,8 @@ small_gicp_relocalization:
     registered_leaf_size: 0.05
     max_dist_sq: 3.0
     map_frame: "map"
+    # This field PCD already uses the same map coordinates as the occupancy map.
+    prior_pcd_frame: "map"
     odom_frame: "odom"
     base_frame: "base_footprint"
     robot_base_frame: "upper_platform"

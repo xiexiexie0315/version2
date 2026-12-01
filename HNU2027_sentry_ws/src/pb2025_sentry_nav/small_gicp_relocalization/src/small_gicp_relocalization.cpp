@@ -14,6 +14,8 @@
 
 #include "small_gicp_relocalization/small_gicp_relocalization.hpp"
 
+#include <stdexcept>
+
 #include "pcl/common/transforms.h"
 #include "pcl_conversions/pcl_conversions.h"
 #include "small_gicp/pcl/pcl_registration.hpp"
@@ -39,6 +41,8 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->declare_parameter("robot_base_frame", "");
   this->declare_parameter("lidar_frame", "");
   this->declare_parameter("prior_pcd_file", "");
+  // Preserve the original PCD convention unless a map-frame asset is declared.
+  this->declare_parameter("prior_pcd_frame", "lidar_odom");
   this->declare_parameter("init_pose", std::vector<double>{0., 0., 0., 0., 0., 0.});
   this->declare_parameter("input_cloud_topic", "registered_scan");
 
@@ -53,6 +57,10 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->get_parameter("robot_base_frame", robot_base_frame_);
   this->get_parameter("lidar_frame", lidar_frame_);
   this->get_parameter("prior_pcd_file", prior_pcd_file_);
+  this->get_parameter("prior_pcd_frame", prior_pcd_frame_);
+  if (prior_pcd_frame_ != map_frame_ && prior_pcd_frame_ != "lidar_odom") {
+    throw std::invalid_argument("prior_pcd_frame must be the map frame or lidar_odom");
+  }
   this->get_parameter("init_pose", init_pose_);
   this->get_parameter("input_cloud_topic", input_cloud_topic_);
 
@@ -114,7 +122,12 @@ void SmallGicpRelocalizationNode::loadGlobalMap(const std::string & file_name)
   }
   RCLCPP_INFO(this->get_logger(), "Loaded global map with %zu points", global_map_->points.size());
 
-  // NOTE: Transform global pcd_map (based on `lidar_odom` frame) to the `odom` frame
+  if (prior_pcd_frame_ == map_frame_) {
+    RCLCPP_INFO(get_logger(), "Prior PCD is in %s; preserving its coordinates", map_frame_.c_str());
+    return;
+  }
+
+  // Compatibility path for the original lidar-origin PCD convention.
   Eigen::Affine3d odom_to_lidar_odom;
   while (true) {
     try {

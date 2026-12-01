@@ -20,6 +20,7 @@
 
 #include "nav_msgs/msg/odometry.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
+#include "tf2/LinearMath/Transform.h"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
 
@@ -51,8 +52,10 @@ private:
   std::string lidar_frame_;
   std::string base_frame_;
 
-  bool base_frame_to_lidar_initialized_;
-  tf2::Transform tf_odom_to_lidar_odom_;
+  bool initial_alignment_ready_{false};
+  std::string lio_frame_;
+  builtin_interfaces::msg::Time initial_stamp_;
+  tf2::Transform tf_odom_to_lidar_odom_{tf2::Transform::getIdentity()};
 };
 
 }  // namespace loam_interface

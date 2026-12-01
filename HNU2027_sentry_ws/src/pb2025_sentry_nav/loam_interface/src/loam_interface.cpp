@@ -14,6 +14,8 @@
 
 #include "loam_interface/loam_interface.hpp"
 
+#include <cmath>
+
 #include "pcl_ros/transforms.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 
@@ -35,8 +37,6 @@ LoamInterfaceNode::LoamInterfaceNode(const rclcpp::NodeOptions & options)
   this->get_parameter("base_frame", base_frame_);
   this->get_parameter("lidar_frame", lidar_frame_);
 
-  base_frame_to_lidar_initialized_ = false;
-
   tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
   tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
 
@@ -53,8 +53,17 @@ LoamInterfaceNode::LoamInterfaceNode(const rclcpp::NodeOptions & options)
 
 void LoamInterfaceNode::pointCloudCallback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
 {
-  // NOTE: Input point cloud message is based on the `lidar_odom`
-  // Here we transform it to the REAL `odom` frame
+  // Point-LIO clouds and poses share the same gravity-aligned world frame.
+  if (!initial_alignment_ready_) {
+    return;
+  }
+  if (
+    msg->header.frame_id != lio_frame_ ||
+    rclcpp::Time(msg->header.stamp) < rclcpp::Time(initial_stamp_)) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000, "Dropping cloud outside the initialized LIO frame/time");
+    return;
+  }
   auto out = std::make_shared<sensor_msgs::msg::PointCloud2>();
   pcl_ros::transformPointCloud(odom_frame_, tf_odom_to_lidar_odom_, *msg, *out);
   pcd_pub_->publish(*out);
@@ -62,16 +71,39 @@ void LoamInterfaceNode::pointCloudCallback(const sensor_msgs::msg::PointCloud2::
 
 void LoamInterfaceNode::odometryCallback(const nav_msgs::msg::Odometry::ConstSharedPtr msg)
 {
-  // NOTE: Input odometry message is based on the `lidar_odom`
-  // Here we transform it to the `odom` frame
-  if (!base_frame_to_lidar_initialized_) {
+  const auto & pose = msg->pose.pose;
+  const auto & q = pose.orientation;
+  const double norm = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+  if (
+    msg->header.frame_id.empty() || !std::isfinite(norm) || norm < 1e-12 ||
+    !std::isfinite(pose.position.x) || !std::isfinite(pose.position.y) ||
+    !std::isfinite(pose.position.z)) {
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "Dropping invalid LIO pose");
+    return;
+  }
+  tf2::Transform tf_lidar_odom_to_lidar;
+  tf2::fromMsg(pose, tf_lidar_odom_to_lidar);
+  auto orientation = tf_lidar_odom_to_lidar.getRotation();
+  orientation.normalize();
+  tf_lidar_odom_to_lidar.setRotation(orientation);
+  if (initial_alignment_ready_ && msg->header.frame_id != lio_frame_) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000, "LIO frame changed; restart alignment with localization");
+    return;
+  }
+  if (!initial_alignment_ready_) {
     try {
       auto tf_stamped = tf_buffer_->lookupTransform(
         base_frame_, lidar_frame_, msg->header.stamp, rclcpp::Duration::from_seconds(0.5));
       tf2::Transform tf_base_frame_to_lidar;
       tf2::fromMsg(tf_stamped.transform, tf_base_frame_to_lidar);
-      tf_odom_to_lidar_odom_ = tf_base_frame_to_lidar;
-      base_frame_to_lidar_initialized_ = true;
+      // At startup odom coincides with the base frame. Remove the initial LIO
+      // sensor pose before applying the physical mounting transform:
+      // T_odom_lio = T_base_lidar(t0) * inverse(T_lio_lidar(t0)).
+      tf_odom_to_lidar_odom_ = tf_base_frame_to_lidar * tf_lidar_odom_to_lidar.inverse();
+      lio_frame_ = msg->header.frame_id;
+      initial_stamp_ = msg->header.stamp;
+      initial_alignment_ready_ = true;
     } catch (tf2::TransformException & ex) {
       RCLCPP_WARN(this->get_logger(), "TF lookup failed: %s Retrying...", ex.what());
       return;
@@ -79,8 +111,6 @@ void LoamInterfaceNode::odometryCallback(const nav_msgs::msg::Odometry::ConstSha
   }
 
   // Transform the odometry_msg (based lidar_odom) to the odom frame
-  tf2::Transform tf_lidar_odom_to_lidar;
-  tf2::fromMsg(msg->pose.pose, tf_lidar_odom_to_lidar);
   tf2::Transform tf_odom_to_lidar = tf_odom_to_lidar_odom_ * tf_lidar_odom_to_lidar;
 
   nav_msgs::msg::Odometry out;
