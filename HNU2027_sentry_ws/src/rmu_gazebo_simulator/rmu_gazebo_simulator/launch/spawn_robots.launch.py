@@ -70,14 +70,11 @@ def spawn_robots(context):
         bridge_config = os.path.join(
             pkg_simulator, "config", "ros_gz_bridge.yaml"
         )
-        if is_sentry:
-            # Current sentry model uses the PB chassis modules and its own profile.
-            robot_config = ReplaceString(
-                source_file=os.path.join(pkg_simulator, "config", "base_params_sentry.yaml"),
-                replacements={"<robot_name>": robot["name"]},
-            )
-        else:
-            robot_config = os.path.join(pkg_simulator, "config", "base_params.yaml")
+        # One parameter file: ROS selects shared tuning and this node's section.
+        robot_config = ReplaceString(
+            source_file=os.path.join(pkg_simulator, "config", "base_params.yaml"),
+            replacements={"<robot_name>": robot["name"]},
+        )
 
         # Generate URDF from SDF
         urdf_generator = UrdfGenerator()
@@ -116,6 +113,7 @@ def spawn_robots(context):
         robot_base = Node(
             package="rmoss_gz_base",
             executable="rmua19_robot_base",
+            name="sentry_robot_base" if is_sentry else "robot_base",
             namespace=robot["name"],
             parameters=[robot_config, {"robot_name": robot["name"], "world_name": world_name}],
         )

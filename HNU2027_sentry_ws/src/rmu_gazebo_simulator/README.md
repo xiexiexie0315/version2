@@ -165,10 +165,15 @@ rmu_gazebo_simulator is provided under Apache License 2.0.
 ros2 launch rmu_gazebo_simulator bringup_sim.launch.py
 ```
 
-当前哨兵统一使用 `rmoss_gz_base/rmua19_robot_base` 和
-`config/base_params_sentry.yaml`，只启用 PB 底盘控制。速度根据 `big_yaw`
-反馈从平台方向换算到底盘方向，超过 0.3 秒未收到有效速度指令时停车。
+所有机器人统一使用 `rmoss_gz_base/rmua19_robot_base`，加载同一份
+`config/base_params.yaml`。其中 `/**` 为公共 PID 参数，
+`/**/robot_base` 为原 PB 标准机器人参数，
+`/**/sentry_robot_base` 为当前哨兵参数，由 ROS 原生节点选择规则匹配。
+哨兵的 ROS 节点名为 `sentry_robot_base`，原 PB 标准机器人的节点名为
+`robot_base`；机器人命名空间和控制话题保持原有约定。
+
+当前哨兵只启用 PB 底盘控制。速度根据 `big_yaw` 反馈从平台方向换算到底盘方向，
+超过 0.3 秒未收到有效速度指令时停车。
 传感器、关节状态与里程计继续由 `config/ros_gz_bridge.yaml` 桥接。
-原 PB 标准机器人仍加载 `config/base_params.yaml`。
 
 当前真实哨兵总装和 TF 定义保留；新的云台与折叠控制接口尚未接入。

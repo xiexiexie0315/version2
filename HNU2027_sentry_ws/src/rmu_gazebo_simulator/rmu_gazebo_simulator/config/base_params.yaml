@@ -1,8 +1,8 @@
+# Shared controller tuning. Every robot loads this file.
 /**:
   ros__parameters:
     world_name: "default"
     chassis_controller:
-      follow_yaw: true
       follow_yaw_pid:
         p: 5.0
         i: 0.0
@@ -28,3 +28,38 @@
         imax: 0.2
         cmdmin: -1000.0
         cmdmax: 1000.0
+
+# Original PB standard robot. Native ROS node selector, independent of namespace.
+/**/robot_base:
+  ros__parameters:
+    use_sim_time: false
+    use_odometry: false
+    modules:
+      chassis: true
+      gimbal: true
+      shooter: true
+    chassis_controller:
+      follow_yaw: true
+      command_timeout: 0.0
+    gimbal_encoder:
+      yaw_joint_names: [gimbal_yaw_odom_joint, gimbal_yaw_joint]
+    gz_topics:
+      chassis_cmd: /<robot_name>/cmd_vel
+
+# Current sentry. Shares the controller tuning above; only model wiring differs.
+/**/sentry_robot_base:
+  ros__parameters:
+    use_sim_time: true
+    # Joint states and ground-truth odometry keep using ros_gz_bridge.yaml.
+    use_odometry: false
+    modules:
+      chassis: true
+      gimbal: false
+      shooter: false
+    chassis_controller:
+      follow_yaw: false
+      command_timeout: 0.3
+    gimbal_encoder:
+      yaw_joint_names: [big_yaw]
+    gz_topics:
+      chassis_cmd: /model/<robot_name>/cmd_vel
