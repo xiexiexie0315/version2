@@ -17,9 +17,7 @@
 
 #include <behaviortree_cpp/loggers/bt_cout_logger.h>
 
-#include <atomic>
 #include <memory>
-#include "std_msgs/msg/bool.hpp"
 #include <string>
 #include <vector>
 
@@ -78,12 +76,6 @@ private:
 
   std::vector<std::shared_ptr<rclcpp::SubscriptionBase>> subscriptions_;
   std::shared_ptr<BT::StdCoutLogger> logger_cout_;
-  std::atomic<bool> tree_active_{false};
-  std::atomic<int64_t> navigation_ready_at_{0};
-  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr navigation_ready_sub_;
-  BT::Blackboard::Ptr point_task_blackboard_;
-  bool point_task_enabled_{false};
-  std::string initial_pose_, center_pose_, tunnel_id_;
   uint32_t tick_count_;
   bool use_cout_logger_;
 };

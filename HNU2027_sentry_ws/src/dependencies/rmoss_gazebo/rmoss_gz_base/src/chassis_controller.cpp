@@ -13,7 +13,9 @@
 // limitations under the License.
 #include "rmoss_gz_base/chassis_controller.hpp"
 
+#include <cmath>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 
@@ -31,6 +33,12 @@ ChassisController::ChassisController(
   declare_pid_parameter(node_, controller_name + ".follow_yaw_pid");
   get_pid_parameter(node_, controller_name + ".follow_yaw_pid", chassis_pid_param_);
   set_chassis_pid(chassis_pid_param_);
+  command_timeout_ = node_->declare_parameter<double>(controller_name + ".command_timeout", 0.0);
+  if (!std::isfinite(command_timeout_) || command_timeout_ < 0.0) {
+    throw std::invalid_argument(
+            controller_name +
+            ".command_timeout must be finite and nonnegative");
+  }
   // sensor data
   gimbal_encoder_->add_callback(
     [this](const rmoss_interfaces::msg::Gimbal & data, const rclcpp::Time & /*stamp*/) {
@@ -54,14 +62,29 @@ void ChassisController::update()
   static const auto DT = std::chrono::milliseconds(10);
   geometry_msgs::msg::Twist result_vel;
 
+  if (command_timeout_ > 0.0 &&
+    (!command_received_ ||
+    std::chrono::steady_clock::now() - last_command_time_ >
+    std::chrono::duration<double>(command_timeout_)))
+  {
+    if (command_received_) {
+      reset();
+      command_received_ = false;
+    }
+    chassis_actuator_->set(result_vel);
+    return;
+  }
+
   if (follow_mode_flag_) {
     // follow mode
     result_vel.linear = target_vel_.linear;
     result_vel.angular.z = chassis_pid_.Update(-cur_yaw_, DT);
   } else {
     result_vel.angular.z = target_vel_.angular.z;
-    result_vel.linear.x =  target_vel_.linear.x * std::cos(-cur_yaw_) + target_vel_.linear.y * std::sin(-cur_yaw_);
-    result_vel.linear.y = -target_vel_.linear.x * std::sin(-cur_yaw_) + target_vel_.linear.y * std::cos(-cur_yaw_);
+    result_vel.linear.x = target_vel_.linear.x * std::cos(-cur_yaw_) + target_vel_.linear.y *
+      std::sin(-cur_yaw_);
+    result_vel.linear.y = -target_vel_.linear.x * std::sin(-cur_yaw_) + target_vel_.linear.y *
+      std::cos(-cur_yaw_);
   }
   // publish CMD
   chassis_actuator_->set(result_vel);
@@ -69,6 +92,11 @@ void ChassisController::update()
 
 void ChassisController::chassis_cb(const rmoss_interfaces::msg::ChassisCmd::SharedPtr msg)
 {
+  if (!std::isfinite(msg->twist.linear.x) || !std::isfinite(msg->twist.linear.y) ||
+    !std::isfinite(msg->twist.angular.z))
+  {
+    return;
+  }
   if (msg->type == msg->VELOCITY) {
     target_vel_ = msg->twist;
     follow_mode_flag_ = false;
@@ -81,13 +109,23 @@ void ChassisController::chassis_cb(const rmoss_interfaces::msg::ChassisCmd::Shar
     }
   } else {
     RCLCPP_WARN(node_->get_logger(), "chassis type[%d] isn't supported!", msg->type);
+    return;
   }
+  last_command_time_ = std::chrono::steady_clock::now();
+  command_received_ = true;
 }
 
 void ChassisController::cmd_vel_cb(const geometry_msgs::msg::Twist::SharedPtr msg)
 {
+  if (!std::isfinite(msg->linear.x) || !std::isfinite(msg->linear.y) ||
+    !std::isfinite(msg->angular.z))
+  {
+    return;
+  }
   target_vel_ = *msg;
   follow_mode_flag_ = false;
+  last_command_time_ = std::chrono::steady_clock::now();
+  command_received_ = true;
 }
 
 void ChassisController::set_chassis_pid(PidParam pid_param)

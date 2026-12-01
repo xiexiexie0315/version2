@@ -20,7 +20,6 @@ find_package(nav_msgs REQUIRED)
 find_package(example_interfaces REQUIRED)
 find_package(rmoss_interfaces REQUIRED)
 find_package(tf2_ros REQUIRED)
-find_package(ros_gz_bridge REQUIRED)
 
 # ignition package
 # Fortress
@@ -76,14 +75,6 @@ target_link_libraries(${PROJECT_NAME}
 add_executable(rmua19_robot_base src/rmua19_robot_base_main.cpp)
 target_link_libraries(rmua19_robot_base ${PROJECT_NAME})
 
-add_executable(hnu2027_robot_base
-  src/hnu2027_robot_base_main.cpp
-  src/hnu2027_robot_base_node.cpp
-  src/fold_controller.cpp
-)
-target_link_libraries(hnu2027_robot_base ${PROJECT_NAME})
-ament_target_dependencies(hnu2027_robot_base ros_gz_bridge)
-
 # register component nodes
 rclcpp_components_register_nodes(${PROJECT_NAME} "rmoss_gz_base::Rmua19RobotBaseNode")
 
@@ -104,7 +95,6 @@ install(TARGETS ${PROJECT_NAME}
 # Install executables
 install(TARGETS
       rmua19_robot_base
-      hnu2027_robot_base
   DESTINATION lib/${PROJECT_NAME}
 )
 

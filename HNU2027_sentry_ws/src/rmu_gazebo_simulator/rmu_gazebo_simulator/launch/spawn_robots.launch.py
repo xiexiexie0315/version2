@@ -57,10 +57,10 @@ def spawn_robots(context):
 
     for robot in robots:
         robot_type = robot.get("type", "rmua19")
-        if robot_type not in ("rmua19", "sentry", "hnu2027_sentry"):
+        if robot_type not in ("rmua19", "sentry"):
             raise ValueError(f"Unsupported robot type: {robot_type}")
-        is_hnu = robot_type in ("sentry", "hnu2027_sentry")
-        model_file = "HNU_sentry" if is_hnu else "simulation_robot"
+        is_sentry = robot_type == "sentry"
+        model_file = "HNU_sentry" if is_sentry else "simulation_robot"
         xmacro = XMLMacro4sdf()
         xmacro.set_xml_file(os.path.join(
             pkg_pb2025_robot_description, "resource", "xmacro", f"{model_file}.sdf.xmacro"
@@ -70,9 +70,14 @@ def spawn_robots(context):
         bridge_config = os.path.join(
             pkg_simulator, "config", "ros_gz_bridge.yaml"
         )
-        robot_config = os.path.join(
-            pkg_simulator, "config", "base_params_hnu2027.yaml" if is_hnu else "base_params.yaml"
-        )
+        if is_sentry:
+            # Current sentry model uses the PB chassis modules and its own profile.
+            robot_config = ReplaceString(
+                source_file=os.path.join(pkg_simulator, "config", "base_params_sentry.yaml"),
+                replacements={"<robot_name>": robot["name"]},
+            )
+        else:
+            robot_config = os.path.join(pkg_simulator, "config", "base_params.yaml")
 
         # Generate URDF from SDF
         urdf_generator = UrdfGenerator()
@@ -110,7 +115,7 @@ def spawn_robots(context):
 
         robot_base = Node(
             package="rmoss_gz_base",
-            executable="hnu2027_robot_base" if is_hnu else "rmua19_robot_base",
+            executable="rmua19_robot_base",
             namespace=robot["name"],
             parameters=[robot_config, {"robot_name": robot["name"], "world_name": world_name}],
         )
@@ -155,7 +160,7 @@ def spawn_robots(context):
             output="screen",
         )
 
-        if not is_hnu:
+        if not is_sentry:
             actions.append(RegisterEventHandler(OnProcessExit(
                 target_action=spawn_robot,
                 on_exit=lambda event, context, service=set_performer_service:

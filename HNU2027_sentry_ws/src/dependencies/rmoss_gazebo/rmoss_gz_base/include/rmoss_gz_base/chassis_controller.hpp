@@ -15,6 +15,7 @@
 #ifndef RMOSS_GZ_BASE__CHASSIS_CONTROLLER_HPP_
 #define RMOSS_GZ_BASE__CHASSIS_CONTROLLER_HPP_
 
+#include <chrono>
 #include <memory>
 #include <string>
 
@@ -60,6 +61,10 @@ private:
   double target_vy_{0};
   double target_w_{0};
   geometry_msgs::msg::Twist target_vel_;
+  // Wall-clock watchdog; zero keeps the legacy PB behavior.
+  double command_timeout_{0.0};
+  bool command_received_{false};
+  std::chrono::steady_clock::time_point last_command_time_{};
   // pid and pid parameter
   double cur_yaw_{0};
   PidParam chassis_pid_param_;

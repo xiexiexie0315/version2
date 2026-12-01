@@ -1,7 +1,13 @@
-# Chassis wiring overrides for this model instance; load explicitly with the PB base.
-# robot_name and world_name are supplied by the launcher. This does not switch its backend.
+# PB chassis-only profile for the current sentry model.
+# Launch replaces <robot_name> and supplies robot_name and world_name.
 /**:
   ros__parameters:
+    use_sim_time: true
+    # Joint states and ground-truth odometry keep using ros_gz_bridge.yaml.
+    use_odometry: false
+    chassis_controller:
+      follow_yaw: false
+      command_timeout: 0.3  # Wall-clock seconds without a valid command before stopping.
     # Startup module selection; omitted switches default to true for legacy PB robots.
     modules:
       chassis: true
@@ -10,4 +16,4 @@
     gimbal_encoder:
       yaw_joint_names: [big_yaw]
     gz_topics:
-      chassis_cmd: /model/hnu2027_sentry/cmd_vel
+      chassis_cmd: /model/<robot_name>/cmd_vel

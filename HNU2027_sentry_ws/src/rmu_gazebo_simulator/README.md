@@ -153,3 +153,22 @@ python3 src/rmu_gazebo_simulator/rmu_gazebo_simulator/scripts/referee_web/main.p
 Maintainer: Lihan Chen, <lihanchen2004@163.com>
 
 rmu_gazebo_simulator is provided under Apache License 2.0.
+
+
+### RMUL 2027 哨兵仿真
+
+默认场地为 `rmul_2027_3v3`。场地模型和网格由本包的
+`resource/models/rmul_2027_3v3` 提供，世界文件由
+`resource/worlds/rmul_2027_3v3_world.sdf` 提供。
+
+```bash
+ros2 launch rmu_gazebo_simulator bringup_sim.launch.py
+```
+
+当前哨兵统一使用 `rmoss_gz_base/rmua19_robot_base` 和
+`config/base_params_sentry.yaml`，只启用 PB 底盘控制。速度根据 `big_yaw`
+反馈从平台方向换算到底盘方向，超过 0.3 秒未收到有效速度指令时停车。
+传感器、关节状态与里程计继续由 `config/ros_gz_bridge.yaml` 桥接。
+原 PB 标准机器人仍加载 `config/base_params.yaml`。
+
+当前真实哨兵总装和 TF 定义保留；新的云台与折叠控制接口尚未接入。

@@ -108,14 +108,6 @@ void StandardRobotPpRos2Node::createNewDebugPublisher(const std::string & name)
 
 void StandardRobotPpRos2Node::createSubscription()
 {
-  if (enable_tunnel_posture_) {
-    tunnel_posture_sub_ = this->create_subscription<std_msgs::msg::UInt8>(
-      "/tunnel/posture", 1, [this](std_msgs::msg::UInt8::ConstSharedPtr msg) {
-        if (msg->data <= POSTURE_FOLD) {
-          tunnel_posture_.store(msg->data);
-        }
-      });
-  }
   cmd_vel_sub_ = this->create_subscription<geometry_msgs::msg::Twist>(
     "cmd_vel", 10,
     std::bind(&StandardRobotPpRos2Node::cmdVelCallback, this, std::placeholders::_1));
@@ -215,7 +207,6 @@ void StandardRobotPpRos2Node::getParams()
   record_rosbag_ = declare_parameter("record_rosbag", false);
   set_detector_color_ = declare_parameter("set_detector_color", false);
   debug_ = declare_parameter("debug", false);
-  enable_tunnel_posture_ = declare_parameter("enable_tunnel_posture", false);
 }
 
 /********************************************************/
@@ -295,9 +286,9 @@ void StandardRobotPpRos2Node::receiveData()
       auto data_buf = reader.frame();
       reader.reset();
       auto header = std::vector<uint8_t>(data_buf.begin(), data_buf.begin() + sizeof(HeaderFrame));
-      if (!crc8::verify_CRC8_check_sum(header.data(), header.size()) ||
-        !crc16::verify_CRC16_check_sum(data_buf))
-      {
+      if (
+        !crc8::verify_CRC8_check_sum(header.data(), header.size()) ||
+        !crc16::verify_CRC16_check_sum(data_buf)) {
         continue;
       }
       switch (data_buf[2]) {
@@ -687,9 +678,6 @@ void StandardRobotPpRos2Node::sendData()
 {
   RCLCPP_INFO(get_logger(), "Start sendData!");
 
-  int last_posture = -1;
-  auto last_posture_at = std::chrono::steady_clock::time_point{};
-
   int retry_count = 0;
 
   while (rclcpp::ok()) {
@@ -700,51 +688,16 @@ void StandardRobotPpRos2Node::sendData()
     }
 
     try {
-      const auto time = std::chrono::steady_clock::now();
       SendRobotCmdData command;
       {
         const std::lock_guard<std::mutex> lock(robot_command_mutex_);
         command = send_robot_cmd_data_;
-        if (enable_tunnel_posture_ && time - last_velocity_at_ >
-          std::chrono::milliseconds(NAV_VELOCITY_TIMEOUT_MS))
-        {
-          command.data.speed_vector.vx = 0;
-          command.data.speed_vector.vy = 0;
-          command.data.speed_vector.wz = 0;
-        }
       }
       command.frame_header = {SOF_SEND, sizeof(SendRobotCmdData) - 6, ID_ROBOT_CMD, 0};
-      crc8::append_CRC8_check_sum(
-        reinterpret_cast<uint8_t *>(&command), sizeof(HeaderFrame));
-      crc16::append_CRC16_check_sum(
-        reinterpret_cast<uint8_t *>(&command), sizeof(command));
+      crc8::append_CRC8_check_sum(reinterpret_cast<uint8_t *>(&command), sizeof(HeaderFrame));
+      crc16::append_CRC16_check_sum(reinterpret_cast<uint8_t *>(&command), sizeof(command));
       serial_driver_->port()->send(toVector(command));
 
-      const int posture = tunnel_posture_.load();
-      if (posture >= 0 && (posture != last_posture ||
-        time - last_posture_at >= std::chrono::milliseconds(50)))
-      {
-        SendPostureRequestData frame{};
-        frame.frame_header = {SOF_SEND, 1, ID_POSTURE_REQUEST, 0};
-        frame.posture_request = static_cast<uint8_t>(posture);
-        crc8::append_CRC8_check_sum(
-          reinterpret_cast<uint8_t *>(&frame), sizeof(HeaderFrame));
-        crc16::append_CRC16_check_sum(
-          reinterpret_cast<uint8_t *>(&frame), sizeof(frame));
-        const auto raw = toVector(frame);
-        std::vector<uint8_t> escaped{raw.front()};
-        for (size_t i = 1; i < raw.size(); ++i) {
-          if (raw[i] == SOF_SEND || raw[i] == 0x5B) {
-            escaped.push_back(0x5B);
-            escaped.push_back(raw[i] == SOF_SEND ? 0x01 : 0x02);
-          } else {
-            escaped.push_back(raw[i]);
-          }
-        }
-        serial_driver_->port()->send(escaped);
-        last_posture = posture;
-        last_posture_at = time;
-      }
     } catch (const std::exception & ex) {
       RCLCPP_ERROR(get_logger(), "Error sending data: %s", ex.what());
       is_usb_ok_ = false;
@@ -756,7 +709,6 @@ void StandardRobotPpRos2Node::sendData()
 void StandardRobotPpRos2Node::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg)
 {
   const std::lock_guard<std::mutex> lock(robot_command_mutex_);
-  last_velocity_at_ = std::chrono::steady_clock::now();
   send_robot_cmd_data_.data.speed_vector.vx = msg->linear.y;
   send_robot_cmd_data_.data.speed_vector.vy = -msg->linear.x;
   send_robot_cmd_data_.data.speed_vector.wz = msg->angular.z;

@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -31,6 +32,7 @@
 #include "rclcpp/rclcpp.hpp"
 #include "rmoss_gz_base/gz_gimbal_encoder.hpp"
 #include "rmoss_gz_base/rmua19_robot_base_node.hpp"
+#include "rmoss_interfaces/msg/chassis_cmd.hpp"
 
 namespace
 {
@@ -314,6 +316,19 @@ protected:
         })) << "PB node did not send the expected command to the configured Gazebo topic";
   }
 
+  void expectStopped(double timeout = 2.0)
+  {
+    ASSERT_TRUE(
+      waitUntil(
+        [&]() {
+          executor_.spin_some();
+          std::lock_guard<std::mutex> lock(mutex_);
+          return samples_ > 0 && std::abs(received_.linear().x()) < kTolerance &&
+          std::abs(received_.linear().y()) < kTolerance &&
+          std::abs(received_.angular().z()) < kTolerance;
+        }, timeout)) << "PB chassis did not stop after its command timed out";
+  }
+
   void TearDown() override
   {
     if (base_) {
@@ -442,6 +457,102 @@ TEST_F(BaseParameters, ShooterCanRunWithoutChassisOrGimbal)
   expectModuleInterfaces(false, false, true);
   exerciseRefereeCallbacks();
   expectModuleInterfaces(false, false, true);
+}
+
+TEST_F(BaseParameters, CommandTimeoutStopsTranslationAndRotationAndAllowsResume)
+{
+  createBase(
+    true, true,
+    {rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false),
+      rclcpp::Parameter("chassis_controller.command_timeout", 0.15)});
+  ignition::msgs::Model feedback;
+  addJoint(feedback, "big_yaw", kPi / 2.0, 0.0);
+  expectCommand(feedback, 1.0, 0.0, 0.2, 0.0, 1.0);
+  expectStopped();
+  expectCommand(feedback, 0.0, 0.5, -0.3, -0.5, 0.0);
+}
+
+TEST_F(BaseParameters, LegacyChassisCommandAlsoUsesTheTimeout)
+{
+  createBase(
+    true, true,
+    {rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false),
+      rclcpp::Parameter("chassis_controller.command_timeout", 0.15)});
+  auto publisher = driver_->create_publisher<rmoss_interfaces::msg::ChassisCmd>(
+    "/" + robot_ + "/robot_base/chassis_cmd", 10);
+  rmoss_interfaces::msg::ChassisCmd command;
+  command.type = command.VELOCITY;
+  command.twist.linear.x = 0.4;
+  command.twist.angular.z = 0.2;
+  ASSERT_TRUE(
+    waitUntil(
+      [&]() {
+        publisher->publish(command);
+        executor_.spin_some();
+        std::lock_guard<std::mutex> lock(mutex_);
+        return samples_ > 0 && std::abs(received_.linear().x() - 0.4) < kTolerance &&
+        std::abs(received_.angular().z() - 0.2) < kTolerance;
+      }));
+  expectStopped();
+}
+
+TEST_F(BaseParameters, DefaultZeroTimeoutPreservesTheLastCommand)
+{
+  createBase(
+    true, true,
+    {rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false)});
+  ignition::msgs::Model feedback;
+  addJoint(feedback, "big_yaw", 0.0, 0.0);
+  expectCommand(feedback, 0.4, 0.2, 0.1, 0.4, 0.2);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+  while (std::chrono::steady_clock::now() < deadline) {
+    executor_.spin_some();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  EXPECT_NEAR(received_.linear().x(), 0.4, kTolerance);
+  EXPECT_NEAR(received_.linear().y(), 0.2, kTolerance);
+  EXPECT_NEAR(received_.angular().z(), 0.1, kTolerance);
+}
+
+TEST_F(BaseParameters, NonfiniteCommandsDoNotRefreshTheTimeout)
+{
+  createBase(
+    true, true,
+    {rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false),
+      rclcpp::Parameter("chassis_controller.command_timeout", 0.15)});
+  ignition::msgs::Model feedback;
+  addJoint(feedback, "big_yaw", 0.0, 0.0);
+  expectCommand(feedback, 0.4, 0.2, 0.1, 0.4, 0.2);
+  geometry_msgs::msg::Twist invalid;
+  invalid.linear.x = std::numeric_limits<double>::quiet_NaN();
+  ASSERT_TRUE(
+    waitUntil(
+      [&]() {
+        command_pub_->publish(invalid);
+        executor_.spin_some();
+        std::lock_guard<std::mutex> lock(mutex_);
+        return samples_ > 0 && received_.linear().x() == 0.0 &&
+        received_.linear().y() == 0.0 && received_.angular().z() == 0.0;
+      }, 2.0));
+}
+
+TEST_F(BaseParameters, InvalidCommandTimeoutIsRejected)
+{
+  for (const double timeout : {-0.1, std::numeric_limits<double>::infinity()}) {
+    SCOPED_TRACE(timeout);
+    rclcpp::NodeOptions options;
+    options.parameter_overrides(
+      {rclcpp::Parameter("robot_name", uniqueName()),
+        rclcpp::Parameter("modules.gimbal", false),
+        rclcpp::Parameter("modules.shooter", false),
+        rclcpp::Parameter("chassis_controller.command_timeout", timeout)});
+    EXPECT_THROW(rmoss_gz_base::Rmua19RobotBaseNode{options}, std::invalid_argument);
+  }
 }
 
 }  // namespace

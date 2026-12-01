@@ -15,11 +15,9 @@
 #ifndef STANDARD_ROBOT_PP_ROS2__STANDARD_ROBOT_PP_ROS2_HPP_
 #define STANDARD_ROBOT_PP_ROS2__STANDARD_ROBOT_PP_ROS2_HPP_
 
-#include <atomic>
 #include <chrono>
-#include <mutex>
-#include "std_msgs/msg/u_int8.hpp"
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -84,11 +82,7 @@ private:
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_sub_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr cmd_gimbal_joint_sub_;
   rclcpp::Subscription<example_interfaces::msg::UInt8>::SharedPtr cmd_shoot_sub_;
-  rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr tunnel_posture_sub_;
-  std::atomic<int> tunnel_posture_{-1};
   std::mutex robot_command_mutex_;
-  std::chrono::steady_clock::time_point last_velocity_at_{};
-  bool enable_tunnel_posture_{false};
   rclcpp::Subscription<auto_aim_interfaces::msg::Target>::SharedPtr cmd_tracking_sub_;
 
   RobotModels robot_models_;

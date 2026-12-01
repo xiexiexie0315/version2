@@ -41,9 +41,6 @@ const uint8_t ID_JOINT_STATE = 0x0C;
 const uint8_t ID_BUFF = 0x0D;
 // Send
 const uint8_t ID_ROBOT_CMD = 0x01;
-const uint8_t ID_POSTURE_REQUEST = 0x11;
-const uint32_t NAV_VELOCITY_TIMEOUT_MS = 100;
-
 
 const uint8_t DEBUG_PACKAGE_NUM = 10;
 const uint8_t DEBUG_PACKAGE_NAME_LEN = 10;
@@ -408,25 +405,6 @@ struct ReceiveBuff
 /********************************************************/
 /* Send data                                            */
 /********************************************************/
-
-// USB CDC frames use little-endian fields and the existing CRC and escape rules.
-enum PostureRequest : uint8_t
-{
-  POSTURE_UNFOLD = 0,
-  POSTURE_FOLD = 1,
-};
-
-// Repeated requests for the same active posture must not restart the action.
-struct SendPostureRequestData
-{
-  HeaderFrame frame_header;  // ID 0x11, LEN 1
-  uint8_t posture_request;
-  uint16_t checksum;
-} __attribute__((packed));
-
-static_assert(sizeof(SendPostureRequestData) == 7);
-static_assert(offsetof(SendPostureRequestData, posture_request) == 4);
-static_assert(offsetof(SendPostureRequestData, checksum) == 5);
 
 struct SendRobotCmdData
 {
