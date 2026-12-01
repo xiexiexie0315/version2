@@ -21,6 +21,9 @@
 
 #include "rmoss_gz_base/gz_chassis_actuator.hpp"
 #include "rmoss_gz_base/gz_gimbal_actuator.hpp"
+#include "rmoss_gz_base/gz_fold_actuator.hpp"
+#include "rmoss_gz_base/gz_fold_encoder.hpp"
+#include "rmoss_gz_base/fold_controller.hpp"
 #include "rmoss_gz_base/gz_shoot_actuator.hpp"
 #include "rmoss_gz_base/gz_gimbal_imu.hpp"
 #include "rmoss_gz_base/gz_gimbal_encoder.hpp"
@@ -65,15 +68,18 @@ private:
   std::shared_ptr<rmoss_gz_base::IgnGimbalActuator> gimbal_vel_actuator_;
   std::shared_ptr<rmoss_gz_base::IgnShootActuator> shoot_actuator_;
   std::shared_ptr<rmoss_gz_base::IgnLightBarCmd> gz_light_bar_cmd_;
+  std::shared_ptr<rmoss_gz_base::IgnFoldActuator> fold_vel_actuator_;
   // ign sensor moudule
   std::shared_ptr<rmoss_gz_base::IgnGimbalEncoder> gz_gimbal_encoder_;
   std::shared_ptr<rmoss_gz_base::IgnGimbalImu> gz_gimbal_imu_;
   std::shared_ptr<rmoss_gz_base::IgnOdometry> gz_chassis_odometry_;
+  std::shared_ptr<rmoss_gz_base::IgnFoldEncoder> gz_fold_encoder_;
   // ros controller/publisher wrapper
   std::shared_ptr<rmoss_gz_base::ChassisController> chassis_controller_;
   std::shared_ptr<rmoss_gz_base::GimbalController> gimbal_controller_;
   std::shared_ptr<rmoss_gz_base::ShooterController> shooter_controller_;
   std::shared_ptr<rmoss_gz_base::OdometryPublisher> odometry_publisher_;
+  std::shared_ptr<rmoss_gz_base::FoldController> fold_controller_;
   //
   bool is_red_;
 };

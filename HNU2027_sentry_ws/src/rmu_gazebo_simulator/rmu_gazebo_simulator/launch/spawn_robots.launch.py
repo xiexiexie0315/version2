@@ -73,7 +73,7 @@ def spawn_robots(context):
         # One parameter file: ROS selects shared tuning and this node's section.
         robot_config = ReplaceString(
             source_file=os.path.join(pkg_simulator, "config", "base_params.yaml"),
-            replacements={"<robot_name>": robot["name"]},
+            replacements={"<robot_name>": robot["name"], "<world_name>": world_name},
         )
 
         # Generate URDF from SDF

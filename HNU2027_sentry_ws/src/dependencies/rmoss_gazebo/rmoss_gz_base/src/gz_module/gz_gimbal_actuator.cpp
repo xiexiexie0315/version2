@@ -32,6 +32,15 @@ IgnGimbalActuator::IgnGimbalActuator(
     gz_node_->Advertise<ignition::msgs::Double>(gz_yaw_topic));
 }
 
+void IgnGimbalActuator::enable(bool enable)
+{
+  // Native joint velocity control retains its last command when publication stops.
+  if (enable_ && !enable) {
+    set(rmoss_interfaces::msg::Gimbal());
+  }
+  enable_ = enable;
+}
+
 void IgnGimbalActuator::set(const rmoss_interfaces::msg::Gimbal & data)
 {
   if (!enable_) {

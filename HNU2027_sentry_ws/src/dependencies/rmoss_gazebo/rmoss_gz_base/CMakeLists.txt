@@ -42,11 +42,14 @@ add_library(${PROJECT_NAME} SHARED
   src/gz_module/gz_shoot_actuator.cpp
   src/gz_module/gz_gimbal_imu.cpp
   src/gz_module/gz_gimbal_encoder.cpp
+  src/gz_module/gz_fold_encoder.cpp
+  src/gz_module/gz_fold_actuator.cpp
   src/gz_module/gz_odometry.cpp
   src/gz_module/gz_light_bar_cmd.cpp
   src/pid.cpp
   src/chassis_controller.cpp
   src/gimbal_controller.cpp
+  src/fold_controller.cpp
   src/shooter_controller.cpp
   src/odometry_publisher.cpp
   src/rmua19_robot_base_node.cpp
@@ -122,6 +125,28 @@ if(BUILD_TESTING)
   )
   ament_target_dependencies(test_chassis_parameterization ${dependencies})
   target_link_libraries(test_chassis_parameterization ${PROJECT_NAME})
+
+  ament_add_gtest(test_pid_parameters test/test_pid_parameters.cpp
+    SKIP_LINKING_MAIN_LIBRARIES
+    ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=231
+    TIMEOUT 30
+  )
+  ament_target_dependencies(test_pid_parameters ${dependencies})
+  target_link_libraries(test_pid_parameters ${PROJECT_NAME})
+  ament_add_gtest(test_gimbal_control test/test_gimbal_control.cpp
+    SKIP_LINKING_MAIN_LIBRARIES
+    ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=232 IGN_PARTITION=pb_gimbal_control_test
+    TIMEOUT 90
+  )
+  ament_target_dependencies(test_gimbal_control ${dependencies})
+  target_link_libraries(test_gimbal_control ${PROJECT_NAME})
+  ament_add_gtest(test_fold_control test/test_fold_control.cpp
+    SKIP_LINKING_MAIN_LIBRARIES
+    ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=226 IGN_PARTITION=pb_fold_control_test
+    TIMEOUT 90
+  )
+  ament_target_dependencies(test_fold_control ${dependencies})
+  target_link_libraries(test_fold_control ${PROJECT_NAME})
 endif()
 
 ament_export_targets(${PROJECT_NAME} HAS_LIBRARY_TARGET)

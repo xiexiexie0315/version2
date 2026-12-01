@@ -23,32 +23,20 @@
       <cmd_max>50</cmd_max>
       <cmd_min>-50</cmd_min>
     </plugin>
-    <plugin filename="ignition-gazebo-joint-position-controller-system" name="ignition::gazebo::systems::JointPositionController">
+    <plugin filename="ignition-gazebo-joint-controller-system" name="ignition::gazebo::systems::JointController">
       <joint_name>fold_roll</joint_name>
-      <topic>/model/${robot_name}/joint/fold_roll/cmd_pos</topic>
-      <p_gain>2700</p_gain>
-      <i_gain>0</i_gain>
-      <d_gain>8</d_gain>
-      <cmd_max>50</cmd_max>
-      <cmd_min>-50</cmd_min>
+      <topic>/model/${robot_name}/joint/fold_roll/cmd_vel</topic>
+      <use_force_commands>false</use_force_commands>
     </plugin>
-    <plugin filename="ignition-gazebo-joint-position-controller-system" name="ignition::gazebo::systems::JointPositionController">
+    <plugin filename="ignition-gazebo-joint-controller-system" name="ignition::gazebo::systems::JointController">
       <joint_name>small_yaw</joint_name>
-      <topic>/model/${robot_name}/joint/small_yaw/cmd_pos</topic>
-      <p_gain>120</p_gain>
-      <i_gain>0</i_gain>
-      <d_gain>8</d_gain>
-      <cmd_max>50</cmd_max>
-      <cmd_min>-50</cmd_min>
+      <topic>/model/${robot_name}/joint/small_yaw/cmd_vel</topic>
+      <use_force_commands>false</use_force_commands>
     </plugin>
-    <plugin filename="ignition-gazebo-joint-position-controller-system" name="ignition::gazebo::systems::JointPositionController">
+    <plugin filename="ignition-gazebo-joint-controller-system" name="ignition::gazebo::systems::JointController">
       <joint_name>pitch</joint_name>
-      <topic>/model/${robot_name}/joint/pitch/cmd_pos</topic>
-      <p_gain>120</p_gain>
-      <i_gain>0</i_gain>
-      <d_gain>8</d_gain>
-      <cmd_max>50</cmd_max>
-      <cmd_min>-50</cmd_min>
+      <topic>/model/${robot_name}/joint/pitch/cmd_vel</topic>
+      <use_force_commands>false</use_force_commands>
     </plugin>
     <plugin filename="ignition-gazebo-velocity-control-system" name="ignition::gazebo::systems::VelocityControl">
       <topic>/model/${robot_name}/cmd_vel/velocity_control</topic>

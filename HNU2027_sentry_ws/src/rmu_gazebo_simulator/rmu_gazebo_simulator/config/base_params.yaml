@@ -38,6 +38,7 @@
       chassis: true
       gimbal: true
       shooter: true
+      fold: false
     chassis_controller:
       follow_yaw: true
       command_timeout: 0.0
@@ -54,12 +55,43 @@
     use_odometry: false
     modules:
       chassis: true
-      gimbal: false
+      gimbal: true
       shooter: false
+      fold: true
     chassis_controller:
       follow_yaw: false
       command_timeout: 0.3
+    gimbal_controller:
+      # Additional velocity limits for this model; shared PID tuning stays above.
+      max_yaw_velocity: 2.0
+      max_pitch_velocity: 2.0
+      feedback_timeout: 0.3
+    fold_controller:
+      unfolded_position: 0.0
+      folded_position: 1.57079633
+      lower_limit: 0.0
+      upper_limit: 1.57079633
+      max_velocity: 1.0
+      position_tolerance: 0.02
+      velocity_tolerance: 0.05
+      feedback_timeout: 0.3
+      motion_timeout: 8.0
+      pid:
+        p: 5.0
+        i: 0.0
+        d: 0.0
+        imin: -1.0
+        imax: 1.0
+        cmdmin: -1.0
+        cmdmax: 1.0
+        offset: 0.0
+    fold_encoder:
+      joint_name: fold_roll
     gimbal_encoder:
       yaw_joint_names: [big_yaw]
     gz_topics:
+      fold_cmd: /model/<robot_name>/joint/fold_roll/cmd_vel
       chassis_cmd: /model/<robot_name>/cmd_vel
+      gimbal_yaw_cmd: /model/<robot_name>/joint/small_yaw/cmd_vel
+      gimbal_pitch_cmd: /model/<robot_name>/joint/pitch/cmd_vel
+      gimbal_imu: /world/<world_name>/model/<robot_name>/link/pitch_link/sensor/gimbal_imu/imu

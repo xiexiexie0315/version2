@@ -17,6 +17,8 @@
 #include <memory>
 #include <string>
 #include <algorithm>
+#include <cmath>
+#include <stdexcept>
 
 namespace rmoss_gz_base
 {
@@ -35,11 +37,37 @@ GimbalController::GimbalController(
   get_pid_parameter(node_, controller_name + ".yaw_pid", yaw_pid_param_);
   set_pitch_pid(picth_pid_param_);
   set_yaw_pid(yaw_pid_param_);
+  max_yaw_velocity_ = node_->declare_parameter<double>(
+    controller_name + ".max_yaw_velocity", 0.0);
+  max_pitch_velocity_ = node_->declare_parameter<double>(
+    controller_name + ".max_pitch_velocity", 0.0);
+  feedback_timeout_ = node_->declare_parameter<double>(
+    controller_name + ".feedback_timeout", 0.0);
+  for (const auto value : {max_yaw_velocity_, max_pitch_velocity_, feedback_timeout_}) {
+    if (!std::isfinite(value) || value < 0) {
+      throw std::invalid_argument(controller_name + " limits must be finite and nonnegative");
+    }
+  }
   // sensor callback
   gimbal_pos_sensor->add_callback(
     [this](const rmoss_interfaces::msg::Gimbal & data, const rclcpp::Time & /*stamp*/) {
+      if (!std::isfinite(data.yaw) || !std::isfinite(data.pitch)) {
+        return;
+      }
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!feedback_ready_) {
+        // Hold the measured startup attitude until an explicit target is received.
+        if (!yaw_target_received_) {
+          target_yaw_ = data.yaw;
+        }
+        if (!pitch_target_received_) {
+          target_pitch_ = data.pitch;
+        }
+      }
       cur_yaw_ = data.yaw;
       cur_pitch_ = data.pitch;
+      feedback_stamp_ = std::chrono::steady_clock::now();
+      feedback_ready_ = true;
     });
   // ros pub and sub
   using namespace std::placeholders;
@@ -66,19 +94,41 @@ GimbalController::GimbalController(
 
 void GimbalController::update()
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   rmoss_interfaces::msg::Gimbal cmd;
+  if (!enabled_ || !feedback_ready_ ||
+    (feedback_timeout_ > 0 &&
+    std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - feedback_stamp_).count() > feedback_timeout_))
+  {
+    picth_pid_.Reset();
+    yaw_pid_.Reset();
+    gimbal_vel_actuator_->set(cmd);
+    return;
+  }
   // pid for pitch
   double pitch_err = cur_pitch_ - target_pitch_;
   cmd.pitch = picth_pid_.Update(pitch_err, pid_period_);
   // pid for yaw
   double yaw_err = cur_yaw_ - target_yaw_;
   cmd.yaw = yaw_pid_.Update(yaw_err, pid_period_);
+  // Zero means no additional limit, preserving the original PB controller defaults.
+  if (max_pitch_velocity_ > 0) {
+    cmd.pitch = std::clamp<double>(cmd.pitch, -max_pitch_velocity_, max_pitch_velocity_);
+  }
+  if (max_yaw_velocity_ > 0) {
+    cmd.yaw = std::clamp<double>(cmd.yaw, -max_yaw_velocity_, max_yaw_velocity_);
+  }
   // set CMD
   gimbal_vel_actuator_->set(cmd);
 }
 
 void GimbalController::gimbal_state_timer_cb()
 {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!feedback_ready_) {
+    return;
+  }
   rmoss_interfaces::msg::Gimbal gimbal_pos;
   gimbal_pos.pitch = cur_pitch_;
   gimbal_pos.yaw = cur_yaw_;
@@ -93,11 +143,24 @@ void GimbalController::gimbal_joint_cb(const sensor_msgs::msg::JointState::Share
       node_->get_logger(), "JointState message name and position arrays are of different sizes");
     return;
   }
+  if (!std::all_of(
+      msg->position.begin(), msg->position.end(),
+      [](double value) {return std::isfinite(value);}))
+  {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!enabled_) {
+    return;
+  }
+  // These are PB command names; physical joint topics are selected by the base node.
   for (size_t i = 0; i < msg->name.size(); ++i) {
     if (msg->name[i] == "gimbal_pitch_joint") {
       target_pitch_ = msg->position[i];
+      pitch_target_received_ = true;
     } else if (msg->name[i] == "gimbal_yaw_joint") {
       target_yaw_ = msg->position[i];
+      yaw_target_received_ = true;
     }
   }
   // limitation for pitch
@@ -106,11 +169,22 @@ void GimbalController::gimbal_joint_cb(const sensor_msgs::msg::JointState::Share
 
 void GimbalController::gimbal_cb(const rmoss_interfaces::msg::GimbalCmd::SharedPtr msg)
 {
+  if (!std::isfinite(msg->position.yaw) || !std::isfinite(msg->position.pitch)) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!enabled_) {
+    return;
+  }
   // for pitch
   if (msg->pitch_type == msg->ABSOLUTE_ANGLE) {
     target_pitch_ = msg->position.pitch;
+    pitch_target_received_ = true;
   } else if (msg->pitch_type == msg->RELATIVE_ANGLE) {
-    target_pitch_ = cur_pitch_ + msg->position.pitch;
+    if (feedback_ready_) {
+      target_pitch_ = cur_pitch_ + msg->position.pitch;
+      pitch_target_received_ = true;
+    }
   } else {
     RCLCPP_WARN(node_->get_logger(), "pitch cmd type[%d] isn't supported!", msg->pitch_type);
   }
@@ -120,8 +194,12 @@ void GimbalController::gimbal_cb(const rmoss_interfaces::msg::GimbalCmd::SharedP
   // for yaw
   if (msg->yaw_type == msg->ABSOLUTE_ANGLE) {
     target_yaw_ = msg->position.yaw;
+    yaw_target_received_ = true;
   } else if (msg->yaw_type == msg->RELATIVE_ANGLE) {
-    target_yaw_ = cur_yaw_ + msg->position.yaw;
+    if (feedback_ready_) {
+      target_yaw_ = cur_yaw_ + msg->position.yaw;
+      yaw_target_received_ = true;
+    }
   } else {
     RCLCPP_WARN(node_->get_logger(), "yaw cmd type[%d] isn't supported!", msg->yaw_type);
   }
@@ -140,10 +218,34 @@ void GimbalController::set_pitch_pid(struct PidParam pid_param)
     pid_param.imin, pid_param.cmdmax, pid_param.cmdmin, pid_param.offset);
 }
 
+void GimbalController::enable(bool enable)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (enabled_ == enable) {
+    return;
+  }
+  enabled_ = enable;
+  picth_pid_.Reset();
+  yaw_pid_.Reset();
+  // Resume by holding the current attitude, without replaying pre-fold targets.
+  target_pitch_ = cur_pitch_;
+  target_yaw_ = cur_yaw_;
+  pitch_target_received_ = false;
+  yaw_target_received_ = false;
+  if (!enable) {
+    gimbal_vel_actuator_->set(rmoss_interfaces::msg::Gimbal());
+  }
+}
+
 void GimbalController::reset()
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   target_pitch_ = 0;
   target_yaw_ = 0;
+  pitch_target_received_ = true;
+  yaw_target_received_ = true;
+  picth_pid_.Reset();
+  yaw_pid_.Reset();
 }
 
 }  // namespace rmoss_gz_base

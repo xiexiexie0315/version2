@@ -15,7 +15,9 @@
 #ifndef RMOSS_GZ_BASE__GIMBAL_CONTROLLER_HPP_
 #define RMOSS_GZ_BASE__GIMBAL_CONTROLLER_HPP_
 
+#include <chrono>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "rclcpp/rclcpp.hpp"
@@ -45,6 +47,7 @@ public:
   // void set_yaw_motor_limit(double min, double max) {}
   // void set_pitch_motor_limit(double min, double max) {}
   void reset();
+  void enable(bool enable);
 
 private:
   void gimbal_cb(const rmoss_interfaces::msg::GimbalCmd::SharedPtr msg);
@@ -75,7 +78,15 @@ private:
   ignition::math::PID yaw_pid_;
   std::chrono::nanoseconds pid_period_;
   // flag
-  bool update_pid_flag_{true};
+  bool enabled_{true};
+  bool feedback_ready_{false};
+  bool yaw_target_received_{false};
+  bool pitch_target_received_{false};
+  double max_yaw_velocity_{0};
+  double max_pitch_velocity_{0};
+  double feedback_timeout_{0};
+  std::chrono::steady_clock::time_point feedback_stamp_;
+  std::mutex mutex_;
 };
 
 }  // namespace rmoss_gz_base

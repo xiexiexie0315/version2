@@ -27,6 +27,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/GimbalCmd.msg"
   "msg/ShootCmd.msg"
   "msg/ChassisCmd.msg"
+  "msg/FoldCmd.msg"
+  "msg/FoldState.msg"
   "srv/SetColor.srv"
   "srv/SetMode.srv"
   "srv/GetMode.srv"

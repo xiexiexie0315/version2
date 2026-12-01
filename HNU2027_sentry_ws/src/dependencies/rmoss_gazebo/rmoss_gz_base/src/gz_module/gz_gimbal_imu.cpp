@@ -47,8 +47,8 @@ IgnGimbalImu::IgnGimbalImu(
   const std::string & gz_gimbal_imu_topic)
 : node_(node), gz_node_(gz_node)
 {
-  gz_node_->Subscribe(gz_gimbal_imu_topic, &IgnGimbalImu::gz_imu_cb, this);
   position_sensor_ = std::make_shared<DataSensor<rmoss_interfaces::msg::Gimbal>>();
+  gz_node_->Subscribe(gz_gimbal_imu_topic, &IgnGimbalImu::gz_imu_cb, this);
 }
 
 void IgnGimbalImu::gz_imu_cb(const ignition::msgs::IMU & msg)
@@ -56,18 +56,23 @@ void IgnGimbalImu::gz_imu_cb(const ignition::msgs::IMU & msg)
   if (!enable_) {
     return;
   }
-  auto & q = msg.orientation();
-  double pitch_angle = toPitch(q.x(), q.y(), q.z(), q.w());
-  double yaw_angle = toYaw(q.x(), q.y(), q.z(), q.w());
-  // continuous yaw
-  double dyaw = yaw_angle - last_yaw_angle_;
-  if (dyaw > 3) {
-    dyaw = dyaw - 3.1415926535 * 2;
+  const auto & q = msg.orientation();
+  const double norm = std::sqrt(
+    q.x() * q.x() + q.y() * q.y() + q.z() * q.z() + q.w() * q.w());
+  if (!std::isfinite(norm) || norm < 1e-12) {
+    return;
   }
-  if (dyaw < -3) {
-    dyaw = dyaw + 3.1415926535 * 2;
+  const double pitch_angle = toPitch(
+    q.x() / norm, q.y() / norm, q.z() / norm, q.w() / norm);
+  const double yaw_angle = toYaw(
+    q.x() / norm, q.y() / norm, q.z() / norm, q.w() / norm);
+  // Keep continuous IMU yaw, including a valid first sample near +/-pi.
+  if (!received_orientation_) {
+    continuous_yaw_angle_ = yaw_angle;
+    received_orientation_ = true;
+  } else {
+    continuous_yaw_angle_ += std::remainder(yaw_angle - last_yaw_angle_, 2 * M_PI);
   }
-  continuous_yaw_angle_ = continuous_yaw_angle_ + dyaw;
   last_yaw_angle_ = yaw_angle;
   // update
   cur_position_.yaw = continuous_yaw_angle_;

@@ -190,6 +190,12 @@
     </joint>
     <link name="pitch_link">
       <pose relative_to="pitch">0 0 0 0 0 0</pose>
+      <!-- Aiming feedback: cancel the CAD mounting rotation at the unfolded zero pose. -->
+      <sensor name="gimbal_imu" type="imu">
+        <pose>0 0 0 1.570751438000 0.006700200837 0.006699599370</pose>
+        <always_on>1</always_on>
+        <update_rate>200</update_rate>
+      </sensor>
       <visual name="pitch_link_visual">
         <geometry>
           <mesh>

@@ -38,18 +38,22 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
   const bool enable_chassis = node_->declare_parameter<bool>("modules.chassis", true);
   const bool enable_gimbal = node_->declare_parameter<bool>("modules.gimbal", true);
   const bool enable_shooter = node_->declare_parameter<bool>("modules.shooter", true);
+  const bool enable_fold = node_->declare_parameter<bool>("modules.fold", false);
   is_red_ = (robot_name.find("blue") == std::string::npos);
   // ign topic string
   node_->declare_parameter<std::string>(
     "gz_topics.chassis_cmd", "/" + robot_name + "/cmd_vel");
   std::string gz_chassis_cmd_topic;
   node_->get_parameter("gz_topics.chassis_cmd", gz_chassis_cmd_topic);
-  std::string gz_pitch_cmd_topic = "/model/" + robot_name + "/joint/gimbal_pitch_joint/cmd_vel";
-  std::string gz_yaw_cmd_topic = "/model/" + robot_name + "/joint/gimbal_yaw_joint/cmd_vel";
+  const auto gz_pitch_cmd_topic = node_->declare_parameter<std::string>(
+    "gz_topics.gimbal_pitch_cmd", "/model/" + robot_name + "/joint/gimbal_pitch_joint/cmd_vel");
+  const auto gz_yaw_cmd_topic = node_->declare_parameter<std::string>(
+    "gz_topics.gimbal_yaw_cmd", "/model/" + robot_name + "/joint/gimbal_yaw_joint/cmd_vel");
   std::string gz_joint_state_topic = "/world/" + world_name + "/model/" + robot_name +
     "/joint_state";
-  std::string gz_gimbal_imu_topic = "/world/" + world_name + "/model/" + robot_name +
-    "/link/gimbal_pitch/sensor/gimbal_imu/imu";
+  const auto gz_gimbal_imu_topic = node_->declare_parameter<std::string>(
+    "gz_topics.gimbal_imu", "/world/" + world_name + "/model/" + robot_name +
+    "/link/gimbal_pitch/sensor/gimbal_imu/imu");
   std::string gz_light_bar_cmd_topic = "/" + robot_name + "/color/set_state";
   // Chassis conversion still needs encoder feedback when gimbal control is disabled.
   if (enable_chassis) {
@@ -67,6 +71,24 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
       node_, gz_node_, gz_gimbal_imu_topic);
     gimbal_controller_ = std::make_shared<rmoss_gz_base::GimbalController>(
       node_, gimbal_vel_actuator_, gz_gimbal_imu_->get_position_sensor());
+  }
+  if (enable_fold) {
+    const auto gz_fold_cmd_topic = node_->declare_parameter<std::string>(
+      "gz_topics.fold_cmd", "/model/" + robot_name + "/joint/fold_roll/cmd_vel");
+    fold_vel_actuator_ = std::make_shared<rmoss_gz_base::IgnFoldActuator>(
+      node_, gz_node_, gz_fold_cmd_topic);
+    gz_fold_encoder_ = std::make_shared<rmoss_gz_base::IgnFoldEncoder>(
+      node_, gz_node_, gz_joint_state_topic);
+    if (gimbal_controller_) {
+      gimbal_controller_->enable(false);
+    }
+    fold_controller_ = std::make_shared<rmoss_gz_base::FoldController>(
+      node_, fold_vel_actuator_, gz_fold_encoder_->get_state_sensor(),
+      [this](bool unfolded) {
+        if (gimbal_controller_) {
+          gimbal_controller_->enable(unfolded);
+        }
+      });
   }
   if (enable_shooter) {
     shoot_actuator_ = std::make_shared<rmoss_gz_base::IgnShootActuator>(
@@ -102,6 +124,10 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
     gimbal_vel_actuator_->enable(true);
     gz_gimbal_imu_->enable(true);
   }
+  if (fold_vel_actuator_) {
+    fold_vel_actuator_->enable(true);
+    gz_fold_encoder_->enable(true);
+  }
   if (shoot_actuator_) {
     shoot_actuator_->enable(true);
   }
@@ -131,6 +157,10 @@ void Rmua19RobotBaseNode::enable_power_cb(const std_msgs::msg::Bool::SharedPtr m
   }
   if (gimbal_vel_actuator_) {
     gimbal_vel_actuator_->enable(msg->data);
+  }
+  if (fold_controller_) {
+    fold_controller_->enable(msg->data);
+    fold_vel_actuator_->enable(msg->data);
   }
   if (shoot_actuator_) {
     shoot_actuator_->enable(msg->data);

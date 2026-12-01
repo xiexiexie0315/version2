@@ -172,8 +172,57 @@ ros2 launch rmu_gazebo_simulator bringup_sim.launch.py
 哨兵的 ROS 节点名为 `sentry_robot_base`，原 PB 标准机器人的节点名为
 `robot_base`；机器人命名空间和控制话题保持原有约定。
 
-当前哨兵只启用 PB 底盘控制。速度根据 `big_yaw` 反馈从平台方向换算到底盘方向，
+当前哨兵启用 PB 底盘与原两轴云台控制，射击模块关闭。
+底盘速度根据 `big_yaw` 反馈从平台方向换算到底盘方向，
 超过 0.3 秒未收到有效速度指令时停车。
-传感器、关节状态与里程计继续由 `config/ros_gz_bridge.yaml` 桥接。
 
-当前真实哨兵总装和 TF 定义保留；新的云台与折叠控制接口尚未接入。
+云台沿用 `robot_base/gimbal_cmd` 和 `cmd_gimbal_joint` 输入。
+`cmd_gimbal_joint` 中的 `gimbal_yaw_joint`、`gimbal_pitch_joint` 保留为原 PB 指令名，
+分别驱动模型的 `small_yaw`、`pitch`，不控制 `big_yaw`。
+原 `GimbalController` PID 输出角速度，`IgnGimbalActuator` 发布到
+`/model/<robot_name>/joint/small_yaw/cmd_vel` 和
+`/model/<robot_name>/joint/pitch/cmd_vel`，由 Gazebo 原生 `JointController` 执行。
+`pitch_link/gimbal_imu` 提供随小云台运动的姿态反馈，
+沿用原 PB IMU 的启动姿态参考，不使用导航雷达 IMU 代替。
+云台等待有效反馈后开始控制，未收到目标时保持初始姿态；
+两轴角速度上限为 2 rad/s，反馈中断超过 0.3 秒时输出零角速度。
+上述配置仍统一放在 `config/base_params.yaml` 的哨兵节点段。
+
+传感器、关节状态与里程计继续由 `config/ros_gz_bridge.yaml` 桥接。
+折叠模块同样装配在 `rmua19_robot_base` 内。
+`robot_base/fold_cmd` 使用 `rmoss_interfaces/msg/FoldCmd`：
+`command: 1` 请求折叠，`command: 0` 请求展开。
+上层只发送状态，展开角和折叠角由统一参数文件中的
+`fold_controller` 配置，当前模型分别为 0 和 π/2 rad。
+`FoldController` 复用原 PB PID，输出角速度，
+`IgnFoldActuator` 通过 `/model/<robot_name>/joint/fold_roll/cmd_vel`
+交给 Gazebo 原生 `JointController` 执行。
+`IgnFoldEncoder` 从已有 Gazebo joint_state 话题提取 `fold_roll` 反馈，
+不依赖旧 HNU 过洞或底座接口。
+
+`robot_base/fold_state` 使用 `rmoss_interfaces/msg/FoldState`，
+包含实际角度、速度、测量时间、任务编号和状态：
+未知、已展开、折叠中、已折叠、展开中、故障。
+只有位置误差及实际关节速度都进入容差范围，才反馈完成；
+反馈中断或动作超时会输出零速度并保持故障，不自动展开。
+同一姿态、同一 `tid` 的重复请求不会重置超时或自动重试；
+故障恢复后需要新任务编号，或显式请求另一姿态。
+启动时保持实测姿态，不因程序启动而自动展开。
+断电后停止控制，重新上电也需要显式请求。
+
+折叠期间小云台控制暂停，确认已展开且反馈有效后恢复；
+恢复时先保持当前姿态，再接受云台指令。
+折叠模块不发布底盘速度或导航命令，底盘停车仍由上层流程负责。
+原 PB 标准机器人配置 `modules.fold: false`，当前哨兵为 `true`。
+
+仿真测试指令（机器人命名空间需与实际配置一致）：
+
+```bash
+ros2 topic pub --once /hnu2027_sentry/robot_base/fold_cmd rmoss_interfaces/msg/FoldCmd "{tid: 1, command: 1}"
+ros2 topic echo /hnu2027_sentry/robot_base/fold_state
+# 确认折叠完成后，请求展开：
+ros2 topic pub --once /hnu2027_sentry/robot_base/fold_cmd rmoss_interfaces/msg/FoldCmd "{tid: 2, command: 0}"
+```
+
+当前真实哨兵总装和 TF 定义保留；本步仅接入仿真底座的折叠控制，
+过洞行为树仍待单独接入。

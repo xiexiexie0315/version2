@@ -14,9 +14,9 @@
 #ifndef RMOSS_GZ_BASE__GZ_GIMBAL_IMU_HPP_
 #define RMOSS_GZ_BASE__GZ_GIMBAL_IMU_HPP_
 
+#include <atomic>
 #include <memory>
 #include <string>
-#include <mutex>
 
 #include "ignition/transport/Node.hh"
 #include "hardware_interface.hpp"
@@ -44,7 +44,8 @@ private:
 private:
   rclcpp::Node::SharedPtr node_;
   std::shared_ptr<ignition::transport::Node> gz_node_;
-  bool enable_{false};
+  std::atomic<bool> enable_{false};
+  bool received_orientation_{false};
   // sensor data
   double last_yaw_angle_{0};
   double continuous_yaw_angle_{0};

@@ -35,7 +35,7 @@ public:
     const std::string & gz_yaw_topic);
 
   void set(const rmoss_interfaces::msg::Gimbal & data) override;
-  void enable(bool enable) {enable_ = enable;}
+  void enable(bool enable);
 
 private:
   rclcpp::Node::SharedPtr node_;
