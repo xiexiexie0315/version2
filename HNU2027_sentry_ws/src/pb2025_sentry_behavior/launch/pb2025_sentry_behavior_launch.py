@@ -70,7 +70,7 @@ def generate_launch_description():
     declare_params_file_cmd = DeclareLaunchArgument(
         "params_file",
         default_value=os.path.join(bringup_dir, "params", "sentry_behavior.yaml"),
-        description="Full path to the ROS2 parameters file to use for all launched nodes",
+        description="ROS parameters file; simulation passes the top-level nav2_params.yaml",
     )
 
     declare_log_level_cmd = DeclareLaunchArgument(

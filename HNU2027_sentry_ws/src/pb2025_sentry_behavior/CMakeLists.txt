@@ -73,6 +73,15 @@ list(APPEND plugin_libs pub_gimbal_velocity)
 ament_auto_add_library(calculate_attack_pose SHARED plugins/action/calculate_attack_pose.cpp)
 list(APPEND plugin_libs calculate_attack_pose)
 
+ament_auto_add_library(set_fold_state SHARED plugins/action/set_fold_state.cpp)
+list(APPEND plugin_libs set_fold_state)
+
+ament_auto_add_library(set_tunnel_gate SHARED plugins/action/set_tunnel_gate.cpp)
+list(APPEND plugin_libs set_tunnel_gate)
+
+ament_auto_add_library(pub_speed_limit SHARED plugins/action/pub_speed_limit.cpp)
+list(APPEND plugin_libs pub_speed_limit)
+
 ####### Controls #######
 ament_auto_add_library(recovery_node SHARED plugins/control/recovery_node.cpp)
 list(APPEND plugin_libs recovery_node)
@@ -93,6 +102,9 @@ endforeach()
 #############
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_tunnel_workflow test/test_tunnel_workflow.py
+    TIMEOUT 180 ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=214)
   set(ament_cmake_clang_format_CONFIG_FILE "${CMAKE_SOURCE_DIR}/.clang-format")
   find_package(ament_lint_auto REQUIRED)
   list(APPEND AMENT_LINT_AUTO_EXCLUDE

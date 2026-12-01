@@ -15,6 +15,7 @@
   <depend>rclcpp_action</depend>
   <depend>rclcpp_lifecycle</depend>
   <depend>nav2_behavior_tree</depend>
+  <depend>behaviortree_cpp_v3</depend>
   <depend>nav2_util</depend>
   <depend>nav2_msgs</depend>
   <depend>nav_msgs</depend>
@@ -27,7 +28,13 @@
   <depend>pluginlib</depend>
   <depend>pb_rm_interfaces</depend>
 
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>rclpy</test_depend>
+  <test_depend>nav2_bt_navigator</test_depend>
+  <test_depend>tf2_ros_py</test_depend>
+  <test_depend>python3-yaml</test_depend>
   <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_cmake_clang_format</test_depend>
   <test_depend>ament_cmake_clang_tidy</test_depend>
   <test_depend>ament_cmake_black</test_depend>

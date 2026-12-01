@@ -19,6 +19,7 @@
 #include "auto_aim_interfaces/msg/armors.hpp"
 #include "auto_aim_interfaces/msg/target.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
+#include "pb2025_sentry_behavior/custom_types.hpp"
 #include "pb_rm_interfaces/msg/buff.hpp"
 #include "pb_rm_interfaces/msg/event_data.hpp"
 #include "pb_rm_interfaces/msg/game_robot_hp.hpp"
@@ -44,6 +45,30 @@ SentryBehaviorServer::SentryBehaviorServer(const rclcpp::NodeOptions & options)
 {
   node()->declare_parameter("use_cout_logger", false);
   node()->get_parameter("use_cout_logger", use_cout_logger_);
+
+  node()->declare_parameter("navigation_task.enabled", false);
+  node()->declare_parameter("navigation_task.use_tunnel", true);
+  node()->declare_parameter("navigation_task.tunnel_id", "own_tunnel");
+  node()->declare_parameter("navigation_task.goal", "");
+  node()->declare_parameter("tunnel_navigation.speed_limit", 0.3);
+  node()->declare_parameter("tunnel_navigation.fold_timeout", 10.0);
+  node()->declare_parameter("tunnel_navigation.gate_timeout", 5.0);
+  node()->declare_parameter("tunnel_navigation.behavior_tree", "");
+  node()->declare_parameter("tunnel_navigation.fold_cmd_topic", "robot_base/fold_cmd");
+  node()->declare_parameter("tunnel_navigation.fold_state_topic", "robot_base/fold_state");
+  node()->declare_parameter("tunnel_navigation.stop_topic", "cmd_vel_nav2_result");
+  node()->declare_parameter("tunnel_navigation.spin_topic", "cmd_spin");
+  node()->declare_parameter("tunnel_navigation.speed_limit_topic", "speed_limit");
+  node()->declare_parameter("tunnel_navigation.global_costmap_gate", "global_costmap/tunnel_gate");
+  node()->declare_parameter("tunnel_navigation.local_costmap_gate", "local_costmap/tunnel_gate");
+  node()->declare_parameter("tunnel_navigation.own_tunnel.fold_pose", "");
+  node()->declare_parameter("tunnel_navigation.own_tunnel.unfold_pose", "");
+  node()->declare_parameter("tunnel_navigation.enemy_tunnel.fold_pose", "");
+  node()->declare_parameter("tunnel_navigation.enemy_tunnel.unfold_pose", "");
+  stop_pub_ = node()->create_publisher<geometry_msgs::msg::Twist>(
+    node()->get_parameter("tunnel_navigation.stop_topic").as_string(), 10);
+  spin_pub_ = node()->create_publisher<example_interfaces::msg::Float32>(
+    node()->get_parameter("tunnel_navigation.spin_topic").as_string(), 10);
 
   subscribe<pb_rm_interfaces::msg::EventData>("referee/event_data", "referee_eventData");
   subscribe<pb_rm_interfaces::msg::GameRobotHP>("referee/all_robot_hp", "referee_allRobotHP");
@@ -72,6 +97,11 @@ bool SentryBehaviorServer::onGoalReceived(
   RCLCPP_INFO(
     node()->get_logger(), "onGoalReceived with tree name '%s' with payload '%s'", tree_name.c_str(),
     payload.c_str());
+  if (tree_name == "rmul_2027") {
+    const auto id = node()->get_parameter("navigation_task.tunnel_id").as_string();
+    return node()->get_parameter("navigation_task.enabled").as_bool() &&
+           (id == "own_tunnel" || id == "enemy_tunnel");
+  }
   return true;
 }
 
@@ -79,6 +109,33 @@ void SentryBehaviorServer::onTreeCreated(BT::Tree & tree)
 {
   if (use_cout_logger_) {
     logger_cout_ = std::make_shared<BT::StdCoutLogger>(tree);
+  }
+  if (treeName() == "rmul_2027") {
+    const auto blackboard = tree.rootBlackboard();
+    const auto text = [this](const std::string & name) {
+      return node()->get_parameter(name).as_string();
+    };
+    const auto id = text("navigation_task.tunnel_id");
+    blackboard->set("use_tunnel", node()->get_parameter("navigation_task.use_tunnel").as_bool());
+    blackboard->set("tunnel_id", id);
+    blackboard->set(
+      "final_goal",
+      BT::convertFromString<geometry_msgs::msg::PoseStamped>(text("navigation_task.goal")));
+    for (const auto & key : {"fold_pose", "unfold_pose"}) {
+      if (!node()->get_parameter("navigation_task.use_tunnel").as_bool()) {
+        break;
+      }
+      blackboard->set(
+        key, BT::convertFromString<geometry_msgs::msg::PoseStamped>(
+               text("tunnel_navigation." + id + "." + key)));
+    }
+    for (const auto & key : {"speed_limit", "fold_timeout", "gate_timeout"}) {
+      blackboard->set(
+        key, node()->get_parameter(std::string("tunnel_navigation.") + key).as_double());
+    }
+    for (const auto & key : {"stop_topic", "spin_topic", "speed_limit_topic", "behavior_tree"}) {
+      blackboard->set(key, text(std::string("tunnel_navigation.") + key));
+    }
   }
   tick_count_ = 0;
 }
@@ -95,6 +152,10 @@ std::optional<std::string> SentryBehaviorServer::onTreeExecutionCompleted(
   RCLCPP_INFO(
     node()->get_logger(), "onTreeExecutionCompleted with status=%d (canceled=%d) after %d ticks",
     static_cast<int>(status), was_cancelled, tick_count_);
+  if (treeName() == "rmul_2027") {
+    spin_pub_->publish(example_interfaces::msg::Float32());
+    stop_pub_->publish(geometry_msgs::msg::Twist());
+  }
   logger_cout_.reset();
   std::string result = treeName() +
                        " tree completed with status=" + std::to_string(static_cast<int>(status)) +

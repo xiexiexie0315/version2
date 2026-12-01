@@ -162,3 +162,49 @@ Parameters:
 - `ammo_min`：最小弹丸允许发弹量
 
 如果机器人的 HP、热量和弹药量都在预期范围内，则返回 `SUCCESS`，否则返回 `FAILURE`。
+
+
+## RMUL 2027 仿真过洞任务
+
+当前新增任务沿用原行为服务器、插件注册和 NavigateToPose 单点导航链路。
+上层任务归档在 behavior_trees/rmul_2027.xml，过洞子树在
+behavior_trees/navigate_via_tunnel.xml；Nav2 内部过洞导航树归档在导航
+bringup 包的 behavior_trees/navigate_to_pose_tunnel.xml。
+
+通过仿真导航入口启用：
+
+~~~bash
+ros2 launch pb2025_nav_bringup rm_navigation_simulation_launch.py use_behavior_tree:=true
+~~~
+
+仿真器仍需按原方式运行。行为服务器与客户端从导航入口传入的同一份
+config/simulation/nav2_params.yaml 读取各自参数段，支持原命名空间和仿真时钟。
+navigation_task.use_tunnel 选择过洞或普通路线，tunnel_id 选择 own_tunnel /
+enemy_tunnel，goal 为最终目标。测试客户端 repeat=false，执行完毕不自动重发。
+只启动服务器等待外部决策下发任务时，设置 start_default_client:=false。
+行为包独立启动的默认参数仍供原有任务使用；2027 仿真任务需传入统一导航参数。
+
+新增 SetFoldState、SetTunnelGate、PublishSpeedLimit 三个动作插件。
+折叠动作请求已有 robot_base/fold_cmd，等待对应 tid 的新鲜 fold_state；
+关节反馈和闭环控制由 rmoss_gz_base 完成。折叠等待期间发布停车和关闭小陀螺命令。
+开关动作调用已有全局、局部洞道服务，等待各自 applied_revision 生效；
+开放请求未完成时尝试关闭两侧地图中的同一洞道，再返回失败。
+限速发布到 Nav2 speed_limit，只有显式发送 0 才解除，取消时不会自动解除。
+
+主流程：关闭两条洞道 → 到入口等待点 → 停车 → 折叠 → 限速 → 开洞
+→ 单点导航到出口外展开点 → 停车关洞 → 展开 → 解除限速 → 导航到最终目标。
+穿越被导航服务器中止时，只尝试一次单点导航返回入口；返回成功后关洞、展开、
+解除限速，再用原导航绕行。返回失败、机构故障或地图状态不确定时停车并报告失败。
+任务取消或导航被取消均不启动退回或绕行，不自动展开。
+机构已接收的折叠/展开状态由仿真底座继续执行，本接口没有中途保持指令。
+
+过洞 Nav2 树复用原规划、重规划、跟踪和清图恢复，去掉独立 BackUp，
+避免其独立速度绕过控制器限速；IsPathInRegion 阻止规划器在穿越阶段绕出洞道范围。
+该条件属于 Nav2 BT3 插件，与上层行为包的 BT4 插件分别构建、加载。
+路径活动范围归属 bt_navigator.IsPathInRegion，入口/出口点归属行为服务器参数。
+当前点位适用于默认 RMUL 2027 仿真地图、默认方向；反向通过需要交换入口与出口配置。
+等待点距洞道边缘保留机器人半径和原导航目标容差余量。
+
+验证包含真实行为服务器/XML 的流程测试、真实 Nav2 导航器加载两层导航树的测试，
+以及 fake 速度缓存停车回归。流程测试中的导航、机构和地图端使用受控 ROS 测试接口；
+它不代替完整 Gazebo 场景中的动态障碍与物理过洞联调。

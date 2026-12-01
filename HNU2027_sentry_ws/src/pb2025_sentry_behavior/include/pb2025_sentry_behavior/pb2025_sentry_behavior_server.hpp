@@ -22,6 +22,8 @@
 #include <vector>
 
 #include "behaviortree_ros2/tree_execution_server.hpp"
+#include "example_interfaces/msg/float32.hpp"
+#include "geometry_msgs/msg/twist.hpp"
 #include "rclcpp/rclcpp.hpp"
 
 namespace pb2025_sentry_behavior
@@ -76,8 +78,10 @@ private:
 
   std::vector<std::shared_ptr<rclcpp::SubscriptionBase>> subscriptions_;
   std::shared_ptr<BT::StdCoutLogger> logger_cout_;
-  uint32_t tick_count_;
+  uint32_t tick_count_{0};
   bool use_cout_logger_;
+  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr stop_pub_;
+  rclcpp::Publisher<example_interfaces::msg::Float32>::SharedPtr spin_pub_;
 };
 
 }  // namespace pb2025_sentry_behavior

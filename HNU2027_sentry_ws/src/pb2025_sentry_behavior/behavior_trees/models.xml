@@ -76,9 +76,26 @@
         <Action ID="SendNav2Goal">
             <input_port name="goal" type="geometry_msgs::msg::PoseStamped_&lt;std::allocator&lt;void&gt; &gt;" default="0;0;0">Expected goal pose that send to nav2. Fill with format `x;y;yaw`</input_port>
             <input_port name="action_name" type="std::string" default="">Action server name</input_port>
-        </Action>
+          <input_port name="behavior_tree" type="std::string"/>
+      <output_port name="result_code" type="std::string"/>
+    </Action>
         <Decorator ID="TickAfterTimeout">
             <input_port name="timeout" type="float">time in s to wait before ticking child again</input_port>
         </Decorator>
-    </TreeNodesModel>
+        <Action ID="SetFoldState">
+      <input_port name="folded" type="bool"/>
+      <input_port name="timeout" type="double"/>
+    </Action>
+    <Action ID="SetTunnelGate">
+      <input_port name="tunnel_id" type="std::string"/>
+      <input_port name="open" type="bool"/>
+      <input_port name="timeout" type="double"/>
+    </Action>
+    <Action ID="PublishSpeedLimit">
+      <input_port name="speed_limit" type="double"/>
+      <input_port name="percentage" type="bool"/>
+      <input_port name="duration" type="std::chrono::milliseconds"/>
+      <input_port name="topic_name" type="std::string"/>
+    </Action>
+  </TreeNodesModel>
 </root>

@@ -1,7 +1,6 @@
 <?xml version="1.0"?>
 <sdf version="1.7">
   <xmacro_include uri="model://sentry_robot/sentry_body.def.xmacro" />
-  <xmacro_include uri="model://rplidar_a2/model.sdf.xmacro" />
   <xmacro_include uri="model://mid360/model.sdf.xmacro" />
   <xmacro_include uri="model://industrial_camera/model.sdf.xmacro" />
   <xmacro_define_value name="robot_name" value="HNU_sentry" />
@@ -9,7 +8,6 @@
     <static>false</static>
     <self_collide>false</self_collide>
     <xmacro_block name="sentry_body" />
-    <xmacro_block name="rplidar_a2" prefix="front_" parent="chassis" pose="0.155 0 0.18 0 0 0" update_rate="10" samples="400" visualize="true" />
     <xmacro_block name="livox" prefix="front_" parent="upper_platform" pose="0.01586114187 -0.1283388413 0.1009865267 0.1221730445 0 0.006707180268" update_rate="20" samples="1875" />
     <xmacro_block name="industrial_camera" prefix="front_" parent="pitch_link" pose="-0.0441127891 0.1354805213 0.02698703713 -0.1173241943 1.552847509 -0.09435898642" update_rate="30" horizontal_fov="1" width="1920" height="1080" />
     <plugin filename="ignition-gazebo-joint-state-publisher-system" name="ignition::gazebo::systems::JointStatePublisher">

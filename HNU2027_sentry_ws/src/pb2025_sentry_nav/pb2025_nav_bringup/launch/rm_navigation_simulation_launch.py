@@ -170,6 +170,23 @@ def generate_launch_description():
         }.items(),
     )
 
+    behavior_cmd = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(
+                get_package_share_directory("pb2025_sentry_behavior"),
+                "launch",
+                "pb2025_sentry_behavior_launch.py",
+            )
+        ),
+        condition=IfCondition(LaunchConfiguration("use_behavior_tree")),
+        launch_arguments={
+            "namespace": namespace,
+            "use_sim_time": use_sim_time,
+            "params_file": params_file,
+            "start_default_client": LaunchConfiguration("start_default_client"),
+        }.items(),
+    )
+
     joy_teleop_cmd = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(launch_dir, "joy_teleop_launch.py")),
         launch_arguments={
@@ -182,6 +199,8 @@ def generate_launch_description():
     ld = LaunchDescription()
 
     # Declare the launch options
+    ld.add_action(DeclareLaunchArgument("use_behavior_tree", default_value="false"))
+    ld.add_action(DeclareLaunchArgument("start_default_client", default_value="true"))
     ld.add_action(declare_namespace_cmd)
     ld.add_action(declare_slam_cmd)
     ld.add_action(declare_world_cmd)
@@ -198,6 +217,7 @@ def generate_launch_description():
     # Add the actions to launch all of the navigation nodes
     ld.add_action(start_velodyne_convert_tool)
     ld.add_action(bringup_cmd)
+    ld.add_action(behavior_cmd)
     ld.add_action(joy_teleop_cmd)
     ld.add_action(rviz_cmd)
 

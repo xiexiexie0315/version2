@@ -24,11 +24,16 @@
   <depend>pb_rm_interfaces</depend>
   <depend>auto_aim_interfaces</depend>
   <depend>nav2_msgs</depend>
+  <depend>rmoss_interfaces</depend>
   <depend>std_msgs</depend>
   <depend>sensor_msgs</depend>
   <depend>visualization_msgs</depend>
   <depend>example_interfaces</depend>
 
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>rclpy</test_depend>
+  <test_depend>action_msgs</test_depend>
+  <test_depend>python3-yaml</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
   <test_depend>ament_cmake_clang_format</test_depend>

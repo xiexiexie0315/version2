@@ -27,6 +27,7 @@ SentryBehaviorClient::SentryBehaviorClient(const rclcpp::NodeOptions & options)
 {
   declare_parameter<std::string>("target_tree", "test_attacked_feedback");
   get_parameter("target_tree", target_tree_);
+  repeat_ = declare_parameter<bool>("repeat", true);
 
   action_client_ = rclcpp_action::create_client<BTExecuteTree>(this, "pb2025_sentry_behavior");
 
@@ -71,7 +72,9 @@ void SentryBehaviorClient::resultCallback(
     case rclcpp_action::ResultCode::UNKNOWN:
       break;
   }
-  timer_->reset();
+  if (repeat_) {
+    timer_->reset();
+  }
 }
 
 void SentryBehaviorClient::feedbackCallback(

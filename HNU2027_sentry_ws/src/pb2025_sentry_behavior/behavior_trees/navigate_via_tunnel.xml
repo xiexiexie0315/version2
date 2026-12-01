@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="4">
+  <BehaviorTree ID="navigate_via_tunnel">
+    <Sequence>
+      <SendNav2Goal goal="{fold_pose}" action_name="navigate_to_pose"/>
+      <PublishSpinSpeed spin_speed="0.0" duration="0" topic_name="{spin_topic}"/>
+      <PublishTwist v_x="0.0" v_y="0.0" v_yaw="0.0" duration="0" topic_name="{stop_topic}"/>
+      <SetFoldState folded="true" timeout="{fold_timeout}"/>
+      <PublishSpeedLimit speed_limit="{speed_limit}" percentage="false" duration="0"
+                         topic_name="{speed_limit_topic}"/>
+      <SetTunnelGate tunnel_id="{tunnel_id}" open="true" timeout="{gate_timeout}"/>
+      <Fallback>
+        <SendNav2Goal goal="{unfold_pose}" action_name="navigate_to_pose"
+                      behavior_tree="{behavior_tree}" result_code="{cross_result}"/>
+        <Sequence>
+          <!-- Only a navigation abort triggers one return; cancellation is not a retry. -->
+          <ScriptCondition code="cross_result == 'aborted'"/>
+          <PublishSpinSpeed spin_speed="0.0" duration="0" topic_name="{spin_topic}"/>
+          <PublishTwist v_x="0.0" v_y="0.0" v_yaw="0.0" duration="0" topic_name="{stop_topic}"/>
+          <SendNav2Goal goal="{fold_pose}" action_name="navigate_to_pose"
+                        behavior_tree="{behavior_tree}"/>
+        </Sequence>
+      </Fallback>
+      <!-- Both success branches end at a configured pose outside the tunnel. -->
+      <PublishSpinSpeed spin_speed="0.0" duration="0" topic_name="{spin_topic}"/>
+      <PublishTwist v_x="0.0" v_y="0.0" v_yaw="0.0" duration="0" topic_name="{stop_topic}"/>
+      <SetTunnelGate tunnel_id="{tunnel_id}" open="false" timeout="{gate_timeout}"/>
+      <SetFoldState folded="false" timeout="{fold_timeout}"/>
+      <PublishSpeedLimit speed_limit="0.0" percentage="false" duration="0"
+                         topic_name="{speed_limit_topic}"/>
+    </Sequence>
+  </BehaviorTree>
+</root>
