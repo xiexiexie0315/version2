@@ -4,10 +4,13 @@
   <xmacro_include uri="model://mid360/model.sdf.xmacro" />
   <xmacro_include uri="model://industrial_camera/model.sdf.xmacro" />
   <xmacro_define_value name="robot_name" value="HNU_sentry" />
+  <xmacro_define_value name="wheel_radius" value="0.080339300406" />
+  <xmacro_define_value name="wheel_width" value="0.039430747542" />
+  <xmacro_define_value name="wheel_mass" value="0.4" />
   <model name="${robot_name}" canonical_link="chassis">
     <static>false</static>
     <self_collide>false</self_collide>
-    <xmacro_block name="sentry_body" />
+    <xmacro_block name="sentry_body" wheel_radius="${wheel_radius}" wheel_width="${wheel_width}" wheel_mass="${wheel_mass}" />
     <xmacro_block name="livox" prefix="front_" parent="upper_platform" pose="0.01586114187 -0.1283388413 0.1009865267 0.1221730445 0 0.006707180268" update_rate="20" samples="1875" />
     <xmacro_block name="industrial_camera" prefix="front_" parent="pitch_link" pose="-0.0441127891 0.1354805213 0.02698703713 -0.1173241943 1.552847509 -0.09435898642" update_rate="30" horizontal_fov="1" width="1920" height="1080" />
     <plugin filename="ignition-gazebo-joint-state-publisher-system" name="ignition::gazebo::systems::JointStatePublisher">
@@ -36,11 +39,18 @@
       <topic>/model/${robot_name}/joint/pitch/cmd_vel</topic>
       <use_force_commands>false</use_force_commands>
     </plugin>
-    <plugin filename="ignition-gazebo-velocity-control-system" name="ignition::gazebo::systems::VelocityControl">
-      <topic>/model/${robot_name}/cmd_vel/velocity_control</topic>
-    </plugin>
-    <plugin filename="libDriveWatchdog.so" name="rmoss_gz_plugins::DriveWatchdog">
+    <plugin filename="MecanumDrive2" name="ignition::gazebo::systems::MecanumDrive2">
+      <chassis_link>chassis</chassis_link>
+      <front_left_joint>front_left_wheel_joint</front_left_joint>
+      <front_right_joint>front_right_wheel_joint</front_right_joint>
+      <rear_left_joint>rear_left_wheel_joint</rear_left_joint>
+      <rear_right_joint>rear_right_wheel_joint</rear_right_joint>
       <topic>/model/${robot_name}/cmd_vel</topic>
+      <!--The current diagonal wheel layout needs more planar gain than the old PB chassis.-->
+      <x_p_gain>2000</x_p_gain>
+      <y_p_gain>2000</y_p_gain>
+      <command_timeout>0.4</command_timeout>
+      <publish_odometry>false</publish_odometry>
     </plugin>
     <plugin filename="ignition-gazebo-odometry-publisher-system" name="ignition::gazebo::systems::OdometryPublisher">
       <odom_frame>odom</odom_frame>

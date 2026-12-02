@@ -1,7 +1,10 @@
 <?xml version="1.0"?>
 <sdf version="1.7">
   <!--CAD joint origins and axes. Inertias and collisions use mesh bounding boxes and legacy component masses; replace with measured dynamics when available.-->
-  <xmacro_define_block name="sentry_body">
+  <xmacro_include uri="model://sentry_robot/chassis_wheel.def.xmacro" />
+  <!--Preserve the existing 16.6 kg chassis assembly: PB wheel mass is 0.4 kg each;
+      the remaining chassis mass and inertia exclude those four independent wheels.-->
+  <xmacro_define_block name="sentry_body" params="wheel_radius wheel_width wheel_mass">
     <link name="chassis">
       <pose relative_to="base_to_chassis">0 0 0 0 0 0</pose>
       <visual name="chassis_visual">
@@ -15,26 +18,38 @@
         </material>
       </visual>
       <collision name="chassis_collision">
-        <pose>0 0 0.0432172343135 0 0 0</pose>
+        <pose>0.000000000000 0.000000000000 0.055626658723 0 0 0</pose>
         <geometry>
           <box>
-            <size>0.560000002384 0.580064892769 0.194137021899</size>
+            <size>0.560000002384 0.580064892769 0.169318173081</size>
           </box>
         </geometry>
       </collision>
       <inertial>
-        <pose>0 0 0.0432172343135 0 0 0</pose>
-        <mass>16.6</mass>
+        <pose>0.000000000000 0.000000000000 0.045021831040 0 0 0</pose>
+        <mass>15.000000000000</mass>
         <inertia>
-          <ixx>0.517594173948</ixx>
-          <iyy>0.485950040553</iyy>
-          <izz>0.899270807449</izz>
-          <ixy>0</ixy>
-          <ixz>0</ixz>
-          <iyz>0</iyz>
+          <ixx>0.455766722720</ixx>
+          <iyy>0.424122589325</iyy>
+          <izz>0.781793034755</izz>
+          <ixy>0.000000000000</ixy>
+          <ixz>0.000000000000</ixz>
+          <iyz>0.000000000000</iyz>
         </inertia>
       </inertial>
     </link>
+    <xmacro_block name="chassis_wheel" prefix="front_left" parent="chassis"
+      pose="0.189315136499 0.189315136499 0.026299140000 0 0 -0.785398163397"
+      radius="${wheel_radius}" width="${wheel_width}" mass="${wheel_mass}" />
+    <xmacro_block name="chassis_wheel" prefix="front_right" parent="chassis"
+      pose="0.189315136499 -0.189315136499 0.026299140000 0 0 -2.356194490192"
+      radius="${wheel_radius}" width="${wheel_width}" mass="${wheel_mass}" />
+    <xmacro_block name="chassis_wheel" prefix="rear_left" parent="chassis"
+      pose="-0.189315136499 0.189315136499 0.026299140000 0 0 0.785398163397"
+      radius="${wheel_radius}" width="${wheel_width}" mass="${wheel_mass}" />
+    <xmacro_block name="chassis_wheel" prefix="rear_right" parent="chassis"
+      pose="-0.189315136499 -0.189315136499 0.026299140000 0 0 2.356194490192"
+      radius="${wheel_radius}" width="${wheel_width}" mass="${wheel_mass}" />
     <link name="upper_platform">
       <pose relative_to="big_yaw">0 0 0 0 0 0</pose>
       <visual name="upper_platform_visual">
@@ -249,7 +264,7 @@
     <joint name="base_to_chassis" type="fixed">
       <parent>base_footprint</parent>
       <child>chassis</child>
-      <pose relative_to="base_footprint">0 0 0.05385127664 0 0 0</pose>
+      <pose relative_to="base_footprint">0 0 0.054040160406 0 0 0</pose>
     </joint>
   </xmacro_define_block>
 </sdf>

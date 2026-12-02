@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <chrono>
+#include <cmath>
 #include <mutex>
 #include <ignition/common/Util.hh>
 #include <ignition/common/Profiler.hh>
@@ -19,6 +21,7 @@
 #include <ignition/transport/Node.hh>
 
 #include <ignition/gazebo/components/Pose.hh>
+#include <ignition/gazebo/components/ChildLinkName.hh>
 #include <ignition/gazebo/components/LinearVelocity.hh>
 #include <ignition/gazebo/components/AngularVelocity.hh>
 #include <ignition/gazebo/Link.hh>
@@ -59,6 +62,7 @@ public:
 
 public:
     transport::Node node;
+    bool configured = false;
     //model
     Model model{kNullEntity};
     //chassis link
@@ -79,9 +83,12 @@ public:
     ignition::math::Pose3d initPose;
     ignition::math::Pose3d lastPose;
     transport::Node::Publisher odomPub;
+    bool publishOdometry = true;
     //velocity cmd
     msgs::Twist targetVel;
     std::mutex targetVelMutex;
+    double commandTimeout = 0.0;
+    std::chrono::steady_clock::time_point lastCommandTime{};
 };
 
 /******************implementation for MecanumDrive2************************/
@@ -102,6 +109,11 @@ void MecanumDrive2::Configure(const Entity &_entity,
     }
     // Get params from SDF
     // Get chassis link
+    if (!_sdf->HasElement("chassis_link"))
+    {
+        ignerr << "MecanumDrive2 requires chassis_link." << std::endl;
+        return;
+    }
     this->dataPtr->chassisLinkName = _sdf->Get<std::string>("chassis_link");
     this->dataPtr->chassisLink = this->dataPtr->model.LinkByName(_ecm, this->dataPtr->chassisLinkName);
     if (this->dataPtr->chassisLink == kNullEntity)
@@ -112,6 +124,11 @@ void MecanumDrive2::Configure(const Entity &_entity,
     //Get joints and links of wheel
     for (int i = 0; i < WHEEL_NUM; i++)
     {
+        if (!_sdf->HasElement(kSdfElemJointNames[i]))
+        {
+            ignerr << "MecanumDrive2 requires wheel joint parameter[" << kSdfElemJointNames[i] << "]." << std::endl;
+            return;
+        }
         this->dataPtr->wheelJointNames[i] = _sdf->Get<std::string>(kSdfElemJointNames[i]);
         this->dataPtr->wheelJoints[i] = this->dataPtr->model.JointByName(_ecm, this->dataPtr->wheelJointNames[i]);
         if (this->dataPtr->wheelJoints[i] == kNullEntity)
@@ -119,25 +136,64 @@ void MecanumDrive2::Configure(const Entity &_entity,
             ignerr << "wheel joint with name[" << this->dataPtr->wheelJointNames[i] << "] not found. " << std::endl;
             return;
         }
+        const auto childLinkName = _ecm.Component<components::ChildLinkName>(this->dataPtr->wheelJoints[i]);
+        if (!childLinkName)
+        {
+            ignerr << "wheel joint[" << this->dataPtr->wheelJointNames[i] << "] has no child link." << std::endl;
+            return;
+        }
+        this->dataPtr->wheelLinks[i] = this->dataPtr->model.LinkByName(_ecm, childLinkName->Data());
+        if (this->dataPtr->wheelLinks[i] == kNullEntity)
+        {
+            ignerr << "wheel link[" << childLinkName->Data() << "] not found." << std::endl;
+            return;
+        }
     }
+    this->dataPtr->commandTimeout = _sdf->HasElement("command_timeout") ?
+        _sdf->Get<double>("command_timeout") : 0.0;
+    if (!std::isfinite(this->dataPtr->commandTimeout) || this->dataPtr->commandTimeout < 0.0)
+    {
+        ignerr << "MecanumDrive2 command_timeout must be finite and nonnegative." << std::endl;
+        return;
+    }
+    this->dataPtr->publishOdometry = _sdf->HasElement("publish_odometry") ?
+        _sdf->Get<bool>("publish_odometry") : true;
     // Subscribe to commands
-    std::string topic{this->dataPtr->model.Name(_ecm) + "/cmd_vel"};
+    std::string topic = _sdf->HasElement("topic") ?
+        _sdf->Get<std::string>("topic") : this->dataPtr->model.Name(_ecm) + "/cmd_vel";
     this->dataPtr->node.Subscribe(topic, &MecanumDrive2Private::OnCmdVel, this->dataPtr.get());
     ignmsg << "MecanumDrive2 subscribing to twist messages on [" << topic << "]" << std::endl;
     //publisher of odometry
     std::string odomTopic{this->dataPtr->model.Name(_ecm) + "/odometry"};
-    this->dataPtr->odomPub = this->dataPtr->node.Advertise<msgs::Odometry>(odomTopic);
+    if (this->dataPtr->publishOdometry)
+    {
+        this->dataPtr->odomPub = this->dataPtr->node.Advertise<msgs::Odometry>(odomTopic);
+    }
     this->dataPtr->odomFrameId=this->dataPtr->model.Name(_ecm) + "/odom" ;
     this->dataPtr->odomChildFrameId = this->dataPtr->model.Name(_ecm) + "/" + ignition::common::replaceAll(this->dataPtr->chassisLinkName, "::", "/");
-    //init PID
-    this->dataPtr->xPid.Init(100, 0, 0, 0, 0, 100, -100, 0);
-    this->dataPtr->yPid.Init(500, 0, 0, 0, 0, 200, -200, 0);
-    this->dataPtr->wPid.Init(200, 0, 0, 0, 0, 100, -100, 0);
+    //init PID; defaults preserve the original PB chassis.
+    const double xPGain = _sdf->HasElement("x_p_gain") ? _sdf->Get<double>("x_p_gain") : 100.0;
+    const double yPGain = _sdf->HasElement("y_p_gain") ? _sdf->Get<double>("y_p_gain") : 500.0;
+    const double wPGain = _sdf->HasElement("w_p_gain") ? _sdf->Get<double>("w_p_gain") : 200.0;
+    if (!std::isfinite(xPGain) || !std::isfinite(yPGain) || !std::isfinite(wPGain) ||
+        xPGain <= 0.0 || yPGain <= 0.0 || wPGain <= 0.0)
+    {
+        ignerr << "MecanumDrive2 PID gains must be finite and positive." << std::endl;
+        return;
+    }
+    this->dataPtr->xPid.Init(xPGain, 0, 0, 0, 0, 100, -100, 0);
+    this->dataPtr->yPid.Init(yPGain, 0, 0, 0, 0, 200, -200, 0);
+    this->dataPtr->wPid.Init(wPGain, 0, 0, 0, 0, 100, -100, 0);
+    this->dataPtr->configured = true;
 }
 
 void MecanumDrive2::PreUpdate(const ignition::gazebo::UpdateInfo &_info,
                              ignition::gazebo::EntityComponentManager &_ecm)
 {
+    if (!this->dataPtr->configured || _info.paused || _info.dt <= std::chrono::steady_clock::duration::zero())
+    {
+        return;
+    }
     //control for chassis
     Link chassisLink(this->dataPtr->chassisLink);
     if (!_ecm.Component<components::WorldPose>(this->dataPtr->chassisLink))
@@ -156,7 +212,12 @@ void MecanumDrive2::PreUpdate(const ignition::gazebo::UpdateInfo &_info,
     msgs::Twist targetVel;
     {
         std::lock_guard<std::mutex> lock(this->dataPtr->targetVelMutex);
-        targetVel = this->dataPtr->targetVel;
+        if (this->dataPtr->commandTimeout <= 0.0 ||
+            std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                this->dataPtr->lastCommandTime).count() <= this->dataPtr->commandTimeout)
+        {
+            targetVel = this->dataPtr->targetVel;
+        }
     }
     //current state
     const auto chassisPose = _ecm.Component<components::WorldPose>(this->dataPtr->chassisLink)->Data();
@@ -192,15 +253,24 @@ void MecanumDrive2::PostUpdate(const ignition::gazebo::UpdateInfo &_info,
     // 1.check collsion  of wheel's link and set the wheel's state true if the wheel contacts with ground plane, and
     // then can compute force and torque based wheel states. (TODO)
     // 2.for odometer
-    this->dataPtr->UpdateOdometry(_info, _ecm);
+    if (this->dataPtr->configured && this->dataPtr->publishOdometry && !_info.paused)
+    {
+        this->dataPtr->UpdateOdometry(_info, _ecm);
+    }
 }
 
 /******************implementation for MecanumDrive2Private******************/
 
 void MecanumDrive2Private::OnCmdVel(const ignition::msgs::Twist &_msg)
 {
+    if (!std::isfinite(_msg.linear().x()) || !std::isfinite(_msg.linear().y()) ||
+        !std::isfinite(_msg.angular().z()))
+    {
+        return;
+    }
     std::lock_guard<std::mutex> lock(this->targetVelMutex);
     this->targetVel = _msg;
+    this->lastCommandTime = std::chrono::steady_clock::now();
     //ignmsg << "MecanumDrive2 msg x: [" << _msg.linear().x() << "]" << std::endl;
 }
 
