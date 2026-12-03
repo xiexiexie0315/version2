@@ -33,8 +33,7 @@ from btcpp_ros2_interfaces.action import ExecuteTree
 from btcpp_ros2_interfaces.msg import NodeStatus
 from nav2_msgs.action import NavigateToPose
 from nav2_msgs.msg import SpeedLimit
-from pb_rm_interfaces.msg import TunnelGateState
-from pb_rm_interfaces.srv import SetTunnelGate
+from pb_rm_interfaces.msg import TunnelGateCmd, TunnelGateState
 from rmoss_interfaces.msg import FoldCmd, FoldState
 from geometry_msgs.msg import Twist
 from action_msgs.srv import CancelGoal
@@ -55,6 +54,13 @@ import yaml
         "cancel",
         "nav_canceled",
         "gate_stale_revision",
+        "gate_stale_request",
+        "gate_rejected",
+        "gate_missing_feedback",
+        "gate_missing_subscriber",
+        "cancel_fold",
+        "cancel_gate",
+        "fold_stale_stamp",
         "fold_stale_feedback",
         "launch",
     ],
@@ -83,6 +89,8 @@ def test_workflow(case):
             case == "unfold_fault" and message.command == FoldCmd.UNFOLD
         ):
             state = FoldState.FAULT
+        if case == "cancel_fold":
+            state = FoldState.FOLDING
         posture[:] = [
             state,
             (message.tid - 1) % 256 if case == "fold_stale_feedback" else message.tid,
@@ -108,24 +116,26 @@ def test_workflow(case):
             TunnelGateState, which + "/tunnel_gate/state", qos
         )
 
-        def gate_request(request, response, which=which):
+        def gate_command(request, which=which):
             with lock:
                 key = (which, request.tunnel_id)
-                revision = gates.get(key, (False, 0, 0))[1] + 1
-                gates[key] = (request.open, revision, time.monotonic() + 0.12)
+                old = gates.get(key, (False, 0, 0, "", True))
+                if old[3] == request.request_id:
+                    return
+                revision = old[1] + 1
+                accepted = not (case == "gate_rejected" and which == "local_costmap" and request.open)
+                gates[key] = (
+                    request.open, revision, time.monotonic() + 0.12,
+                    request.request_id, accepted,
+                )
                 events.append(("gate", which, request.tunnel_id, request.open))
-            response.accepted = True
-            response.revision = revision
-            return response
 
-        callbacks.append(
-            node.create_service(
-                SetTunnelGate,
-                which + "/tunnel_gate/set_state",
-                gate_request,
-                callback_group=group,
+        if case != "gate_missing_subscriber" or which != "local_costmap":
+            callbacks.append(
+                node.create_subscription(
+                    TunnelGateCmd, "tunnel_gate/cmd", gate_command, 10, callback_group=group,
+                )
             )
-        )
 
     def publish():
         state = FoldState()
@@ -136,18 +146,26 @@ def test_workflow(case):
             state.MOTION_TIMEOUT if state.state == state.FAULT else state.ERROR_NONE
         )
         state.stamp = node.get_clock().now().to_msg()
+        if case == "fold_stale_stamp" and state.tid:
+            state.stamp.sec -= 2
         fold_pub.publish(state)
         with lock:
-            for (which, tunnel), (opened, revision, ready) in gates.items():
+            for (which, tunnel), (opened, revision, ready, request_id, accepted) in gates.items():
                 msg = TunnelGateState()
+                if case == "gate_missing_feedback" and which == "local_costmap" and opened:
+                    continue
                 msg.tunnel_id = tunnel
+                msg.request_id = request_id
+                msg.applied_request_id = request_id
+                msg.accepted = accepted
+                msg.reason = "accepted" if accepted else "test_rejected"
                 msg.open = opened
                 msg.requested_open = opened
                 msg.requested_revision = revision
                 msg.applied_revision = revision
                 msg.transform_valid = True
                 msg.applied = time.monotonic() >= ready
-                if case == "gate_not_applied" and which == "local_costmap" and opened:
+                if case in ("gate_not_applied", "cancel_gate") and which == "local_costmap" and opened:
                     msg.applied = False
                 if (
                     case == "gate_stale_revision"
@@ -155,6 +173,8 @@ def test_workflow(case):
                     and opened
                 ):
                     msg.applied_revision = revision - 1
+                if case == "gate_stale_request" and which == "local_costmap" and opened:
+                    msg.applied_request_id = "previous_request"
                 pubs[which].publish(msg)
 
     timer = node.create_timer(0.025, publish, callback_group=group)
@@ -283,30 +303,44 @@ def test_workflow(case):
             handle = future.result()
             assert handle.accepted
             result = handle.get_result_async()
-            if case == "cancel":
-                wait(lambda: len(navigation) == 2)
+            if case in ("cancel", "cancel_fold", "cancel_gate"):
+                if case == "cancel":
+                    wait(lambda: len(navigation) == 2)
+                elif case == "cancel_fold":
+                    wait(lambda: any(e[0] == "fold" for e in events))
+                else:
+                    wait(lambda: any(e[0] == "gate" and e[3] for e in events))
                 cancellation = handle.cancel_goal_async()
                 wait(cancellation.done)
             wait(result.done)
             actual = result.result()
             good = case in ("success", "bypass", "cross_abort", "launch")
-            if case == "cancel":
+            if case in ("cancel", "cancel_fold", "cancel_gate"):
                 assert actual.status == 5
-            if case != "cancel":
+            if case not in ("cancel", "cancel_fold", "cancel_gate"):
                 assert actual.result.node_status.status == (
                     NodeStatus.SUCCESS if good else NodeStatus.FAILURE
                 ), (actual, events, (path / "server.log").read_text())
             assert stops, "No parking command"
             commands = [e[1] for e in events if e[0] == "fold"]
-            if case == "bypass":
+            if case == "gate_missing_subscriber":
+                assert commands == [] and navigation == [] and limits == []
+            elif case == "cancel_fold":
+                assert commands == [FoldCmd.FOLD] and len(navigation) == 1 and limits == []
+            elif case == "cancel_gate":
+                assert commands == [FoldCmd.FOLD] and len(navigation) == 1
+                assert limits == [0.3] or (len(limits) == 1 and abs(limits[0] - 0.3) < 1e-6)
+                wait(lambda: all(not value[0] for value in gates.values()))
+            elif case == "bypass":
                 assert commands == [] and len(navigation) == 1
                 assert limits == []
             elif case == "entry_abort":
                 assert commands == [] and len(navigation) == 1
-            elif case in ("fold_fault", "fold_stale_feedback"):
+            elif case in ("fold_fault", "fold_stale_feedback", "fold_stale_stamp"):
                 assert commands == [FoldCmd.FOLD] and len(navigation) == 1
                 assert not any(e[0] == "gate" and e[3] for e in events)
-            elif case in ("gate_not_applied", "gate_stale_revision"):
+            elif case in ("gate_not_applied", "gate_stale_revision", "gate_stale_request",
+                          "gate_rejected", "gate_missing_feedback"):
                 assert commands == [FoldCmd.FOLD] and len(navigation) == 1
                 assert all(not value[0] for value in gates.values())
             else:

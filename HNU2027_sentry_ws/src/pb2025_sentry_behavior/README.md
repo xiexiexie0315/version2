@@ -184,7 +184,7 @@ enemy_tunnel，goal 为最终目标。测试客户端 repeat=false，执行完�
 只启动服务器等待外部决策下发任务时，设置 start_default_client:=false。
 行为包独立启动的默认参数仍供原有任务使用；2027 仿真任务需传入统一导航参数。
 
-新增 SetFoldState、SetTunnelGate、PublishSpeedLimit 三个动作插件。
+新增 PublishFoldCmd、PublishTunnelGate、PublishSpeedLimit 三个动作插件。
 折叠动作请求已有 robot_base/fold_cmd，等待对应 tid 的新鲜 fold_state；
 关节反馈和闭环控制由 rmoss_gz_base 完成。折叠等待期间发布停车和关闭小陀螺命令。
 开关动作调用已有全局、局部洞道服务，等待各自 applied_revision 生效；
@@ -208,3 +208,12 @@ enemy_tunnel，goal 为最终目标。测试客户端 repeat=false，执行完�
 验证包含真实行为服务器/XML 的流程测试、真实 Nav2 导航器加载两层导航树的测试，
 以及 fake 速度缓存停车回归。流程测试中的导航、机构和地图端使用受控 ROS 测试接口；
 它不代替完整 Gazebo 场景中的动态障碍与物理过洞联调。
+
+### 过洞动作的发布与反馈父类
+
+`PublishFoldCmd` 和 `PublishTunnelGate` 共用 `RosTopicPubFeedbackActionNode`。
+父类管理发布、反馈缓存和超时，两个子类分别判断机构状态和两张地图的生效状态。
+折叠命令继续使用 `robot_base/fold_cmd`，反馈使用 `robot_base/fold_state`。
+洞道命令使用 `tunnel_gate/cmd`，全局和局部图层订阅同一命令；只有两者反馈的
+`request_id`、`applied_request_id` 都匹配本次命令且地图已生效，动作才成功。
+接口由顶层 `nav2_params.yaml` 下发，不使用单独的过洞参数文件。

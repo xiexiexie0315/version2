@@ -138,11 +138,17 @@ void TunnelGateLayer::onInitialize()
     return;
   }
   loadParameters();
-  service_ = node->create_service<Service>(
-    "tunnel_gate/set_state",
-    std::bind(&TunnelGateLayer::setGate, this, std::placeholders::_1, std::placeholders::_2));
-  state_pub_ = node->create_publisher<State>(
-    "tunnel_gate/state", rclcpp::QoS(gates_.size()).reliable().transient_local());
+  declareParameter("command_topic", rclcpp::ParameterValue(std::string("tunnel_gate/cmd")));
+  std::string command_topic;
+  node->get_parameter(name_ + ".command_topic", command_topic);
+  if (command_topic.empty()) {
+    throw std::invalid_argument(name_ + ".command_topic must not be empty");
+  }
+  command_sub_ = node->create_subscription<Command>(
+    command_topic, rclcpp::QoS(10).reliable(),
+    std::bind(&TunnelGateLayer::commandCallback, this, std::placeholders::_1));
+  state_pub_ = rclcpp::create_publisher<State>(
+    node, "tunnel_gate/state", rclcpp::QoS(gates_.size()).reliable().transient_local());
   // Lifecycle state is controlled with the owning Costmap2DROS.
   state_timer_ = node->create_wall_timer(
     std::chrono::milliseconds(100), std::bind(&TunnelGateLayer::publishStates, this));
@@ -153,9 +159,6 @@ void TunnelGateLayer::activate()
   std::lock_guard<std::mutex> lock(state_mutex_);
   active_ = true;
   current_ = !enabled_;
-  if (state_pub_) {
-    state_pub_->on_activate();
-  }
 }
 
 void TunnelGateLayer::deactivate()
@@ -163,9 +166,6 @@ void TunnelGateLayer::deactivate()
   std::lock_guard<std::mutex> lock(state_mutex_);
   active_ = false;
   current_ = !enabled_;
-  if (state_pub_) {
-    state_pub_->on_deactivate();
-  }
 }
 
 void TunnelGateLayer::reset()
@@ -178,25 +178,41 @@ void TunnelGateLayer::reset()
   current_ = !enabled_;
 }
 
-void TunnelGateLayer::setGate(
-  const std::shared_ptr<Service::Request> request, std::shared_ptr<Service::Response> response)
+void TunnelGateLayer::commandCallback(Command::SharedPtr command)
 {
   std::lock_guard<std::mutex> lock(state_mutex_);
+  const auto reject = [this, &command](const std::string & reason) {
+    State state;
+    state.tunnel_id = command->tunnel_id;
+    state.request_id = command->request_id;
+    state.requested_open = command->open;
+    state.accepted = false;
+    state.reason = reason;
+    state_pub_->publish(state);
+  };
+  if (command->request_id.empty()) {
+    reject("empty_request_id");
+    return;
+  }
   if (!active_) {
-    response->message = "costmap_inactive";
+    reject("costmap_inactive");
     return;
   }
   const auto gate = std::find_if(
-    gates_.begin(), gates_.end(), [&](const Gate & g) { return g.id == request->tunnel_id; });
+    gates_.begin(), gates_.end(), [&](const Gate & g) { return g.id == command->tunnel_id; });
   if (gate == gates_.end()) {
-    response->message = "unknown_tunnel_id";
+    reject("unknown_tunnel_id");
     return;
   }
-  gate->requested_open = request->open;
+  if (gate->request_id == command->request_id) {
+    if (gate->requested_open != command->open) {
+      reject("request_id_reused_with_different_state");
+    }
+    return;
+  }
+  gate->requested_open = command->open;
+  gate->request_id = command->request_id;
   gate->requested_revision = ++revision_;
-  response->accepted = true;
-  response->revision = revision_;
-  response->message = "accepted_wait_for_applied_revision";
 }
 
 void TunnelGateLayer::updateBounds(
@@ -236,7 +252,8 @@ void TunnelGateLayer::updateBounds(
     }
     std::vector<CycleGate> next;
     for (std::size_t i = 0; i < gates_.size(); ++i) {
-      CycleGate gate{i, {}, gates_[i].requested_open, gates_[i].requested_revision};
+      CycleGate gate{
+        i, {}, gates_[i].requested_open, gates_[i].requested_revision, gates_[i].request_id};
       for (const auto & p : gates_[i].polygon) {
         const auto mapped = transform * tf2::Vector3(p[0], p[1], 0.0);
         gate.polygon.push_back({{mapped.x(), mapped.y()}});
@@ -357,6 +374,7 @@ void TunnelGateLayer::updateCosts(
       auto & gate = gates_[cycle.index];
       gate.applied_open = cycle.open;
       gate.applied_revision = cycle.revision;
+      gate.applied_request_id = cycle.request_id;
       gate.has_applied = true;
     }
     current_ = true;
@@ -383,13 +401,17 @@ void TunnelGateLayer::publishStates()
   for (const auto & gate : gates_) {
     State state;
     state.tunnel_id = gate.id;
+    state.request_id = gate.request_id;
+    state.applied_request_id = gate.applied_request_id;
+    state.accepted = true;
     state.requested_open = gate.requested_open;
     state.open = gate.applied_open;
     state.requested_revision = gate.requested_revision;
     state.applied_revision = gate.applied_revision;
     state.transform_valid = transform_valid_;
-    state.applied =
-      transform_valid_ && gate.has_applied && gate.requested_revision == gate.applied_revision;
+    state.applied = transform_valid_ && gate.has_applied &&
+                    gate.requested_revision == gate.applied_revision &&
+                    gate.request_id == gate.applied_request_id;
     state.reason = transform_reason_;
     state_pub_->publish(state);
   }

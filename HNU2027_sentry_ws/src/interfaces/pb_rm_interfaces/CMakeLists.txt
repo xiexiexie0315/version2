@@ -25,7 +25,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Models.msg"
   "msg/RobotStateInfo.msg"
   "msg/TunnelGateState.msg"
-  "srv/SetTunnelGate.srv"
+  "msg/TunnelGateCmd.msg"
 
   DEPENDENCIES
     geometry_msgs

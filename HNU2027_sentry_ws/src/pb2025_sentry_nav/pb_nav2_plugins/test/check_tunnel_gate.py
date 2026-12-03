@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+import uuid
 
 os.environ["ROS_DOMAIN_ID"] = "216"
 os.environ["ROS_LOCALHOST_ONLY"] = "1"
@@ -23,8 +24,7 @@ from lifecycle_msgs.msg import Transition
 from lifecycle_msgs.srv import ChangeState
 from nav2_msgs.action import ComputePathToPose
 from nav2_msgs.srv import GetCostmap, ClearEntireCostmap
-from pb_rm_interfaces.srv import SetTunnelGate
-from pb_rm_interfaces.msg import TunnelGateState
+from pb_rm_interfaces.msg import TunnelGateCmd, TunnelGateState
 from sensor_msgs.msg import PointCloud2, PointField
 from sensor_msgs_py import point_cloud2
 from std_msgs.msg import Header
@@ -49,6 +49,7 @@ def main():
         params = original[kind][kind]["ros__parameters"]
         params["use_sim_time"] = False
         params["always_send_full_costmap"] = True
+        params["tunnel_gate_layer"]["command_topic"] = NS + "/tunnel_gate/cmd"
         params["static_layer"]["map_topic"] = NS + "/map"
         source = "terrain_map_ext" if kind == "global_costmap" else "terrain_map"
         params["intensity_voxel_layer"][source]["topic"] = NS + "/terrain"
@@ -64,6 +65,7 @@ def main():
             rclpy.qos.QoSProfile(depth=10, durability=rclpy.qos.DurabilityPolicy.TRANSIENT_LOCAL))
         for kind in ("global_costmap", "local_costmap")
     ]
+    gate_pub = node.create_publisher(TunnelGateCmd, NS+"/tunnel_gate/cmd", 10)
     terrain = node.create_publisher(PointCloud2, NS+"/terrain", 10)
     fields = [PointField(name=name, offset=i*4, datatype=PointField.FLOAT32, count=1)
               for i,name in enumerate(("x","y","z","intensity"))]
@@ -124,21 +126,25 @@ def main():
         assert service(name+"/change_state",ChangeState,request).success,name
 
     def gate(which,opened):
-        revisions={}
-        for kind in ("global_costmap","local_costmap"):
-            request=SetTunnelGate.Request(tunnel_id=which,open=opened)
-            response=service("/"+kind+"/tunnel_gate/set_state",SetTunnelGate,request)
-            assert response.accepted,response.message
-            revisions[kind]=response.revision
+        request_id=uuid.uuid4().hex
+        command=TunnelGateCmd(request_id=request_id,tunnel_id=which,open=opened)
+        wait(lambda:gate_pub.get_subscription_count()>=2)
+        gate_pub.publish(command)
         wait(lambda: all(
-            (kind,which) in states and states[kind,which].applied and
-            states[kind,which].applied_revision==revision and
+            (kind,which) in states and states[kind,which].request_id==request_id and
+            states[kind,which].accepted and states[kind,which].applied and
+            states[kind,which].applied_request_id==request_id and
+            states[kind,which].requested_revision==states[kind,which].applied_revision and
             states[kind,which].open==opened
-            for kind,revision in revisions.items()))
-        # Include subsequent publication/update cycles when querying raw costmaps.
+            for kind in ("global_costmap","local_costmap")))
+        revisions={kind:states[kind,which].requested_revision
+                   for kind in ("global_costmap","local_costmap")}
+        gate_pub.publish(command)
         deadline=time.monotonic()+0.3
         while time.monotonic()<deadline:
             tick()
+        assert all(states[kind,which].requested_revision==revision
+                   for kind,revision in revisions.items())
 
     def maps():
         return {kind:service("/"+kind+"/get_costmap",GetCostmap,GetCostmap.Request()).map
@@ -262,9 +268,14 @@ def main():
             assert all(cell(grid,2.5,-3.5)==254 for grid in maps().values())
             print("PASS rolling local map and enemy_tunnel independent open/close",flush=True)
 
-            request=SetTunnelGate.Request(tunnel_id="not_a_tunnel",open=True)
-            response=service("/global_costmap/tunnel_gate/set_state",SetTunnelGate,request)
-            assert not response.accepted
+            request_id=uuid.uuid4().hex
+            gate_pub.publish(TunnelGateCmd(
+                request_id=request_id,tunnel_id="not_a_tunnel",open=True))
+            wait(lambda:all(
+                (kind,"not_a_tunnel") in states and
+                states[kind,"not_a_tunnel"].request_id==request_id and
+                not states[kind,"not_a_tunnel"].accepted
+                for kind in ("global_costmap","local_costmap")))
             print("PASS unknown gate id rejected",flush=True)
             print("PASS: isolated map/planning tests complete; no robot motion or hardware nodes",flush=True)
         except Exception:

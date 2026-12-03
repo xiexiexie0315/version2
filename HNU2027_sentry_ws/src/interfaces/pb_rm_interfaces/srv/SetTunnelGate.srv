@@ -1,8 +1,0 @@
-# Request one gate change in this costmap. Wait for the matching applied_revision
-# on tunnel_gate/state before treating the map as updated.
-string tunnel_id
-bool open
----
-bool accepted
-uint64 revision
-string message

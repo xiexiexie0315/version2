@@ -12,7 +12,7 @@ PB 全向 PID 控制器，也不发布运动指令。全局与局部地图各加
 - global_costmap.global_costmap.ros__parameters.tunnel_gate_layer
 - local_costmap.local_costmap.ros__parameters.tunnel_gate_layer
 
-参数为 plugin、enabled、frame_id、default_open、max_transform_age、tunnel_ids，
+参数为 plugin、enabled、frame_id、default_open、max_transform_age、command_topic、tunnel_ids，
 以及每个洞道的 own_tunnel.polygon_xy / enemy_tunnel.polygon_xy。
 polygon_xy 使用一维浮点数组 x1,y1,x2,y2,...，至少三个顶点。
 它们直接作为 ROS 参数下发，模块不再自行读取另一个 YAML 文件。
@@ -39,7 +39,7 @@ enabled 默认 false；选用的仿真参数中显式设置 true。
 own_tunnel / enemy_tunnel 是开局地图角色，不是红蓝方：
 当前出生点 (-4.0,3.5)，我方洞中心 (-2.5,3.5)，敌方洞中心 (2.5,-3.5)。
 角色在一局中固定。镜像出生时需统一地图初始化，或在统一参数中交换角色几何。
-没有自动判断出生侧；本图层仅提供洞道开关；新的 PB 过洞任务流程尚待接入。
+没有自动判断出生侧；本图层仅提供洞道开关；PB 过洞子树通过发布命令接入。
 
 局部地图通过 map/odom TF 转换。
 变换缺失、无效或超过 max_transform_age 时，保留上次投影的禁行，
@@ -48,26 +48,24 @@ own_tunnel / enemy_tunnel 是开局地图角色，不是红蓝方：
 
 ## 开关接口和地图生效确认
 
-默认命名空间下的服务：
+命令话题为 `/hnu2027_sentry/tunnel_gate/cmd`，类型 `pb_rm_interfaces/msg/TunnelGateCmd`。
+全局、局部图层通过各自的 `command_topic` 参数订阅同一话题。
+上层节点的 `tunnel_navigation.gate_cmd_topic` 指向该话题，仍在顶层参数文件中配置。
 
-~~~text
-/hnu2027_sentry/global_costmap/tunnel_gate/set_state
-/hnu2027_sentry/local_costmap/tunnel_gate/set_state
-~~~
-
-类型 pb_rm_interfaces/srv/SetTunnelGate，输入 tunnel_id 和 open。例如：
+示例（每次新操作必须换一个唯一的 request_id）：
 
 ~~~bash
-ros2 service call /hnu2027_sentry/global_costmap/tunnel_gate/set_state pb_rm_interfaces/srv/SetTunnelGate "{tunnel_id: own_tunnel, open: true}"
-ros2 service call /hnu2027_sentry/local_costmap/tunnel_gate/set_state pb_rm_interfaces/srv/SetTunnelGate "{tunnel_id: own_tunnel, open: true}"
+ros2 topic pub --once /hnu2027_sentry/tunnel_gate/cmd pb_rm_interfaces/msg/TunnelGateCmd "{request_id: 'manual-open-own-001', tunnel_id: own_tunnel, open: true}"
 ~~~
 
-open: false 关闭，enemy_tunnel 控制另一侧。
-服务的 accepted / revision 仅表示已接收请求。
-同路径的 tunnel_gate/state 发布 TunnelGateState，应等待两张地图各自
-applied=true、open 为目标状态、applied_revision 等于各自返回的 revision。
-状态在完整地图更新结束后发布，包括后续膨胀层；两张地图的 revision 无需相同。
-折叠/展开和决策树尚未接入。
+反馈位于 `global_costmap/tunnel_gate/state` 和 `local_costmap/tunnel_gate/state`。
+请求方必须等待两张地图中对应洞道的 `request_id` 和 `applied_request_id`
+均匹配本次命令，`accepted`、`applied`、`transform_valid` 为 true，
+`requested_revision == applied_revision`，并且实际 `open` 等于请求值。
+仅收到命令不表示地图已更新；确认仍在整张地图（含膨胀层）更新完成后发布。
+相同 request_id 和内容重复发送不会增加版本；用同一编号请求不同状态会被拒绝。
+无效洞道或未激活地图明确回报拒绝。重启按 default_open 初始化，
+不会因命令话题的历史消息而自动放行；命令话题使用可靠、非持久化 QoS。
 
 ## 无运动验收
 

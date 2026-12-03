@@ -12,16 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__SET_FOLD_STATE_HPP_
-#define PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__SET_FOLD_STATE_HPP_
+#ifndef PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_FOLD_CMD_HPP_
+#define PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_FOLD_CMD_HPP_
 
-#include <chrono>
-#include <memory>
-#include <mutex>
-#include <string>
-
-#include "behaviortree_cpp/action_node.h"
-#include "behaviortree_ros2/ros_node_params.hpp"
+#include "behaviortree_ros2/bt_topic_pub_feedback_action_node.hpp"
 #include "example_interfaces/msg/float32.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "rmoss_interfaces/msg/fold_cmd.hpp"
@@ -30,36 +24,30 @@
 namespace pb2025_sentry_behavior
 {
 
-class SetFoldStateAction : public BT::StatefulActionNode
+class PublishFoldCmdAction : public BT::RosTopicPubFeedbackActionNode<
+                               rmoss_interfaces::msg::FoldCmd, rmoss_interfaces::msg::FoldState>
 {
 public:
-  SetFoldStateAction(
+  using Base = BT::RosTopicPubFeedbackActionNode<
+    rmoss_interfaces::msg::FoldCmd, rmoss_interfaces::msg::FoldState>;
+  PublishFoldCmdAction(
     const std::string & name, const BT::NodeConfig & config, const BT::RosNodeParams & params);
   static BT::PortsList providedPorts();
-  BT::NodeStatus onStart() override;
-  BT::NodeStatus onRunning() override;
-  void onHalted() override;
+
+protected:
+  bool onRequestStart() override;
+  BT::NodeStatus readyToPublish() override;
+  bool setMessage(rmoss_interfaces::msg::FoldCmd & message) override;
+  BT::NodeStatus onFeedback() override;
+  void onWaiting() override;
+  void onInterrupted() override;
 
 private:
-  struct Feedback
-  {
-    std::mutex mutex;
-    rmoss_interfaces::msg::FoldState::SharedPtr message;
-    std::chrono::steady_clock::time_point received;
-  };
-  void stop();
-  rclcpp::Node::SharedPtr node_;
-  std::shared_ptr<Feedback> feedback_;
-  rclcpp::Publisher<rmoss_interfaces::msg::FoldCmd>::SharedPtr publisher_;
-  rclcpp::Subscription<rmoss_interfaces::msg::FoldState>::SharedPtr subscription_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr stop_pub_;
   rclcpp::Publisher<example_interfaces::msg::Float32>::SharedPtr spin_pub_;
-  std::chrono::steady_clock::time_point started_, sent_at_;
-  double timeout_{10.0};
-  bool folded_{false}, sent_{false};
+  bool folded_{false};
   uint8_t tid_{0};
 };
 
 }  // namespace pb2025_sentry_behavior
-
-#endif  // PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__SET_FOLD_STATE_HPP_
+#endif  // PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_FOLD_CMD_HPP_

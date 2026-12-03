@@ -21,9 +21,9 @@
 #include <vector>
 
 #include "nav2_costmap_2d/layer.hpp"
+#include "pb_rm_interfaces/msg/tunnel_gate_cmd.hpp"
 #include "pb_rm_interfaces/msg/tunnel_gate_state.hpp"
-#include "pb_rm_interfaces/srv/set_tunnel_gate.hpp"
-#include "rclcpp_lifecycle/lifecycle_publisher.hpp"
+#include "rclcpp/rclcpp.hpp"
 
 namespace pb_nav2_costmap_2d
 {
@@ -41,10 +41,11 @@ public:
 private:
   using Point = std::array<double, 2>;
   using State = pb_rm_interfaces::msg::TunnelGateState;
-  using Service = pb_rm_interfaces::srv::SetTunnelGate;
+  using Command = pb_rm_interfaces::msg::TunnelGateCmd;
   struct Gate
   {
     std::string id;
+    std::string request_id, applied_request_id;
     std::vector<Point> polygon;
     bool requested_open{false};
     bool applied_open{false};
@@ -58,9 +59,10 @@ private:
     std::vector<Point> polygon;
     bool open;
     uint64_t revision;
+    std::string request_id;
   };
   void loadParameters();
-  void setGate(const std::shared_ptr<Service::Request>, std::shared_ptr<Service::Response>);
+  void commandCallback(Command::SharedPtr command);
   void publishStates();
   static bool intersectsCell(const std::vector<Point> &, double, double, double);
   std::mutex state_mutex_;
@@ -77,8 +79,8 @@ private:
   double previous_min_x_{0}, previous_min_y_{0}, previous_max_x_{0}, previous_max_y_{0};
   bool previous_bounds_{false};
   double max_transform_age_{0.5};
-  rclcpp::Service<Service>::SharedPtr service_;
-  rclcpp_lifecycle::LifecyclePublisher<State>::SharedPtr state_pub_;
+  rclcpp::Subscription<Command>::SharedPtr command_sub_;
+  rclcpp::Publisher<State>::SharedPtr state_pub_;
   rclcpp::TimerBase::SharedPtr state_timer_;
 };
 }  // namespace pb_nav2_costmap_2d

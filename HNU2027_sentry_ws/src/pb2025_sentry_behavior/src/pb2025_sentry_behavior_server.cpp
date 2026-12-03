@@ -59,6 +59,7 @@ SentryBehaviorServer::SentryBehaviorServer(const rclcpp::NodeOptions & options)
   node()->declare_parameter("tunnel_navigation.stop_topic", "cmd_vel_nav2_result");
   node()->declare_parameter("tunnel_navigation.spin_topic", "cmd_spin");
   node()->declare_parameter("tunnel_navigation.speed_limit_topic", "speed_limit");
+  node()->declare_parameter("tunnel_navigation.gate_cmd_topic", "tunnel_gate/cmd");
   node()->declare_parameter("tunnel_navigation.global_costmap_gate", "global_costmap/tunnel_gate");
   node()->declare_parameter("tunnel_navigation.local_costmap_gate", "local_costmap/tunnel_gate");
   node()->declare_parameter("tunnel_navigation.own_tunnel.fold_pose", "");

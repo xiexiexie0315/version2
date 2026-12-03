@@ -2,8 +2,8 @@
 <root BTCPP_format="4">
   <BehaviorTree ID="rmul_2027">
     <Sequence>
-      <SetTunnelGate tunnel_id="own_tunnel" open="false" timeout="{gate_timeout}"/>
-      <SetTunnelGate tunnel_id="enemy_tunnel" open="false" timeout="{gate_timeout}"/>
+      <PublishTunnelGate tunnel_id="own_tunnel" open="false" timeout="{gate_timeout}"/>
+      <PublishTunnelGate tunnel_id="enemy_tunnel" open="false" timeout="{gate_timeout}"/>
       <IfThenElse>
         <ScriptCondition code="use_tunnel"/>
         <SubTree ID="navigate_via_tunnel" _autoremap="true"/>
