@@ -28,6 +28,7 @@ namespace rmoss_gz_base
 class IgnGimbalActuator : public Actuator<rmoss_interfaces::msg::Gimbal>
 {
 public:
+  // An empty topic disables that axis, allowing a yaw-only actuator.
   IgnGimbalActuator(
     rclcpp::Node::SharedPtr node,
     std::shared_ptr<ignition::transport::Node> gz_node,

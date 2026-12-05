@@ -36,7 +36,8 @@ public:
     rclcpp::Node::SharedPtr node,
     Actuator<geometry_msgs::msg::Twist>::SharedPtr chassis_actuator,
     Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr gimbal_encoder,
-    const std::string & controller_name = "chassis_controller");
+    const std::string & controller_name = "chassis_controller",
+    Actuator<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_actuator = nullptr);
   ~ChassisController() {}
 
 public:
@@ -47,6 +48,7 @@ private:
   void chassis_cb(const rmoss_interfaces::msg::ChassisCmd::SharedPtr msg);
   void cmd_vel_cb(const geometry_msgs::msg::Twist::SharedPtr msg);
   void update();
+  void publish_command(const geometry_msgs::msg::Twist & command);
 
 private:
   rclcpp::Node::SharedPtr node_;
@@ -55,6 +57,7 @@ private:
   rclcpp::TimerBase::SharedPtr controller_timer_;
   // actuator and sensor
   Actuator<geometry_msgs::msg::Twist>::SharedPtr chassis_actuator_;
+  Actuator<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_actuator_;
   Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr gimbal_encoder_;
   // target data
   double target_vx_{0};

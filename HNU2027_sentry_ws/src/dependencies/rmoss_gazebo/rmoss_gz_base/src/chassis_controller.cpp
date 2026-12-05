@@ -25,8 +25,10 @@ ChassisController::ChassisController(
   rclcpp::Node::SharedPtr node,
   Actuator<geometry_msgs::msg::Twist>::SharedPtr chassis_actuator,
   Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr gimbal_encoder,
-  const std::string & controller_name)
-: node_(node), chassis_actuator_(chassis_actuator), gimbal_encoder_(gimbal_encoder)
+  const std::string & controller_name,
+  Actuator<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_actuator)
+: node_(node), chassis_actuator_(chassis_actuator), big_yaw_actuator_(big_yaw_actuator),
+  gimbal_encoder_(gimbal_encoder)
 {
   node_->declare_parameter(controller_name + ".follow_yaw", follow_mode_flag_);
   node_->get_parameter(controller_name + ".follow_yaw", follow_mode_flag_);
@@ -71,7 +73,7 @@ void ChassisController::update()
       reset();
       command_received_ = false;
     }
-    chassis_actuator_->set(result_vel);
+    publish_command(result_vel);
     return;
   }
 
@@ -87,7 +89,18 @@ void ChassisController::update()
       std::cos(-cur_yaw_);
   }
   // publish CMD
-  chassis_actuator_->set(result_vel);
+  publish_command(result_vel);
+}
+
+void ChassisController::publish_command(const geometry_msgs::msg::Twist & command)
+{
+  chassis_actuator_->set(command);
+  if (big_yaw_actuator_) {
+    // Feed forward the opposite chassis yaw rate to the platform joint.
+    rmoss_interfaces::msg::Gimbal gimbal_cmd;
+    gimbal_cmd.yaw = -command.angular.z;
+    big_yaw_actuator_->set(gimbal_cmd);
+  }
 }
 
 void ChassisController::chassis_cb(const rmoss_interfaces::msg::ChassisCmd::SharedPtr msg)

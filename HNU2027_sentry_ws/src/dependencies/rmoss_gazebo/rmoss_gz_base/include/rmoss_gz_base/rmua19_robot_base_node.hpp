@@ -66,6 +66,7 @@ private:
   // ign actuator moudule
   std::shared_ptr<rmoss_gz_base::IgnChassisActuator> chassis_actuator_;
   std::shared_ptr<rmoss_gz_base::IgnGimbalActuator> gimbal_vel_actuator_;
+  std::shared_ptr<rmoss_gz_base::IgnGimbalActuator> big_yaw_vel_actuator_;
   std::shared_ptr<rmoss_gz_base::IgnShootActuator> shoot_actuator_;
   std::shared_ptr<rmoss_gz_base::IgnLightBarCmd> gz_light_bar_cmd_;
   std::shared_ptr<rmoss_gz_base::IgnFoldActuator> fold_vel_actuator_;

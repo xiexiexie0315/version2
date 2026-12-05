@@ -174,7 +174,18 @@ ros2 launch rmu_gazebo_simulator bringup_sim.launch.py
 
 当前哨兵启用 PB 底盘与原两轴云台控制，射击模块关闭。
 底盘速度根据 `big_yaw` 反馈从平台方向换算到底盘方向，
-超过 0.3 秒未收到有效速度指令时停车。
+超过 0.3 秒未收到有效速度指令时，底盘和大 yaw 补偿速度一起归零。
+
+哨兵节点段通过 `chassis_controller.big_yaw_compensation: true` 启用大 yaw
+速度前馈补偿。`ChassisController` 在同一轮更新中将最终底盘角速度取反，
+经仅启用 yaw 轴的 `IgnGimbalActuator` 发布到
+`/model/<robot_name>/joint/big_yaw/cmd_vel`；话题由
+`gz_topics.big_yaw_cmd` 配置。断电时两路均发送零速度，再停用执行器。
+原 PB 默认关闭此功能；关闭底盘模块时不创建补偿执行器。
+大 yaw 模型沿用 PB 的原生关节速度控制方式，支持连续旋转，速度上限为 10 rad/s。
+该功能不依赖 IMU、导航定位或仿真真值反馈，也不会增加传感器。
+它补偿最终角速度指令，包括导航转动和小陀螺；实际速度跟踪误差仍会累积为平台朝向偏差，
+不等同于原 PB 的 IMU 姿态闭环自稳。
 
 云台沿用 `robot_base/gimbal_cmd` 和 `cmd_gimbal_joint` 输入。
 `cmd_gimbal_joint` 中的 `gimbal_yaw_joint`、`gimbal_pitch_joint` 保留为原 PB 指令名，

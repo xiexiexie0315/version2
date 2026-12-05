@@ -91,10 +91,10 @@
       <axis>
         <xyz>0 0 1</xyz>
         <limit>
-          <lower>-3.141592653589793</lower>
-          <upper>3.141592653589793</upper>
+          <lower>-1.79769e+308</lower>
+          <upper>1.79769e+308</upper>
           <effort>50</effort>
-          <velocity>2</velocity>
+          <velocity>10</velocity>
         </limit>
         <dynamics>
           <damping>0.2</damping>

@@ -15,14 +15,10 @@
     <xmacro_block name="industrial_camera" prefix="front_" parent="pitch_link" pose="-0.0441127891 0.1354805213 0.02698703713 -0.1173241943 1.552847509 -0.09435898642" update_rate="30" horizontal_fov="1" width="1920" height="1080" />
     <plugin filename="ignition-gazebo-joint-state-publisher-system" name="ignition::gazebo::systems::JointStatePublisher">
       </plugin>
-    <plugin filename="ignition-gazebo-joint-position-controller-system" name="ignition::gazebo::systems::JointPositionController">
+    <plugin filename="ignition-gazebo-joint-controller-system" name="ignition::gazebo::systems::JointController">
       <joint_name>big_yaw</joint_name>
-      <topic>/model/${robot_name}/joint/big_yaw/cmd_pos</topic>
-      <p_gain>120</p_gain>
-      <i_gain>0</i_gain>
-      <d_gain>8</d_gain>
-      <cmd_max>50</cmd_max>
-      <cmd_min>-50</cmd_min>
+      <topic>/model/${robot_name}/joint/big_yaw/cmd_vel</topic>
+      <use_force_commands>false</use_force_commands>
     </plugin>
     <plugin filename="ignition-gazebo-joint-controller-system" name="ignition::gazebo::systems::JointController">
       <joint_name>fold_roll</joint_name>

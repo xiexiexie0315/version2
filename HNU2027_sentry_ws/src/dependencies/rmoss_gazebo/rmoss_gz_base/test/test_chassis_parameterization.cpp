@@ -27,6 +27,7 @@
 #include "geometry_msgs/msg/twist.hpp"
 #include "gtest/gtest.h"
 #include "ignition/msgs/model.pb.h"
+#include "ignition/msgs/double.pb.h"
 #include "ignition/msgs/twist.pb.h"
 #include "ignition/transport/Node.hh"
 #include "rclcpp/rclcpp.hpp"
@@ -211,12 +212,14 @@ protected:
     default_topic_ = "/" + robot_ + "/cmd_vel";
     output_topic_ = override_topic ? "/model/" + robot_ + "/cmd_vel" : default_topic_;
     joint_topic_ = "/world/test_world/model/" + robot_ + "/joint_state";
+    big_yaw_topic_ = "/" + robot_ + "/compensation_velocity";
 
     rclcpp::NodeOptions options;
     options.arguments({"--ros-args", "-r", "__ns:=/" + robot_});
     std::vector<rclcpp::Parameter> parameters{
       rclcpp::Parameter("robot_name", robot_),
       rclcpp::Parameter("world_name", "test_world"),
+      rclcpp::Parameter("gz_topics.big_yaw_cmd", big_yaw_topic_),
       rclcpp::Parameter("chassis_controller.follow_yaw", false)};
     if (override_topic) {
       parameters.emplace_back("gz_topics.chassis_cmd", output_topic_);
@@ -249,6 +252,13 @@ protected:
             ++default_samples_;
           }));
     }
+    ASSERT_TRUE(
+      transport_.Subscribe<ignition::msgs::Double>(
+        big_yaw_topic_, [this](const ignition::msgs::Double & message) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          big_yaw_velocity_ = message.data();
+          ++big_yaw_samples_;
+        }));
     joint_pub_ = transport_.Advertise<ignition::msgs::Model>(joint_topic_);
   }
 
@@ -329,6 +339,18 @@ protected:
         }, timeout)) << "PB chassis did not stop after its command timed out";
   }
 
+  void expectBigYaw(double velocity)
+  {
+    ASSERT_TRUE(
+      waitUntil(
+        [&]() {
+          executor_.spin_some();
+          std::lock_guard<std::mutex> lock(mutex_);
+          return big_yaw_samples_ > 0 &&
+          std::abs(big_yaw_velocity_ - velocity) < kTolerance;
+        })) << "Big yaw did not receive the expected compensation velocity";
+  }
+
   void TearDown() override
   {
     if (base_) {
@@ -343,6 +365,7 @@ protected:
       // Feedback publication has stopped; let the final transport callback finish.
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       transport_.Unsubscribe(output_topic_);
+      transport_.Unsubscribe(big_yaw_topic_);
       if (output_topic_ != default_topic_) {
         transport_.Unsubscribe(default_topic_);
       }
@@ -356,6 +379,7 @@ protected:
   std::string default_topic_;
   std::string output_topic_;
   std::string joint_topic_;
+  std::string big_yaw_topic_;
   std::shared_ptr<rmoss_gz_base::Rmua19RobotBaseNode> base_;
   rclcpp::Node::SharedPtr driver_;
   rclcpp::executors::SingleThreadedExecutor executor_;
@@ -365,6 +389,8 @@ protected:
   std::mutex mutex_;
   ignition::msgs::Twist received_;
   unsigned int samples_{0};
+  unsigned int big_yaw_samples_{0};
+  double big_yaw_velocity_{0};
   std::atomic<unsigned int> default_samples_{0};
 };
 
@@ -553,6 +579,134 @@ TEST_F(BaseParameters, InvalidCommandTimeoutIsRejected)
         rclcpp::Parameter("chassis_controller.command_timeout", timeout)});
     EXPECT_THROW(rmoss_gz_base::Rmua19RobotBaseNode{options}, std::invalid_argument);
   }
+}
+
+
+TEST_F(BaseParameters, BigYawCompensatesBothDirectionsWithoutChangingTranslation)
+{
+  createBase(
+    true, true,
+    {rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false),
+      rclcpp::Parameter("chassis_controller.big_yaw_compensation", true)});
+  ignition::msgs::Model feedback;
+  addJoint(feedback, "big_yaw", kPi / 2.0, 0.0);
+  addJoint(feedback, "small_yaw", 0.8, 0.0);
+  for (const double velocity : {0.4, -0.8, 0.0}) {
+    SCOPED_TRACE(velocity);
+    expectCommand(feedback, 0.5, 0.2, velocity, -0.2, 0.5);
+    expectBigYaw(-velocity);
+  }
+}
+
+TEST_F(BaseParameters, BigYawCompensatesFinalFollowModeVelocity)
+{
+  createBase(
+    true, true,
+    {rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false),
+      rclcpp::Parameter("chassis_controller.big_yaw_compensation", true),
+      rclcpp::Parameter("chassis_controller.follow_yaw_pid.p", 2.0),
+      rclcpp::Parameter("chassis_controller.follow_yaw_pid.i", 0.0),
+      rclcpp::Parameter("chassis_controller.follow_yaw_pid.d", 0.0)});
+  auto publisher = driver_->create_publisher<rmoss_interfaces::msg::ChassisCmd>(
+    "/" + robot_ + "/robot_base/chassis_cmd", 10);
+  ignition::msgs::Model feedback;
+  addJoint(feedback, "big_yaw", 0.25, 0.0);
+  rmoss_interfaces::msg::ChassisCmd command;
+  command.type = command.FOLLOW_GIMBAL;
+  command.twist.angular.z = 5.0;
+  ASSERT_TRUE(
+    waitUntil(
+      [&]() {
+        joint_pub_.Publish(feedback);
+        publisher->publish(command);
+        executor_.spin_some();
+        std::lock_guard<std::mutex> lock(mutex_);
+        return samples_ > 0 && big_yaw_samples_ > 0 &&
+        std::abs(received_.angular().z()) > 0.1 &&
+        std::abs(received_.angular().z()) < 1.0 &&
+        std::abs(received_.angular().z() + big_yaw_velocity_) < kTolerance;
+      })) << "Compensation must use the final follow PID output, not the incoming angular field";
+}
+
+TEST_F(BaseParameters, BigYawTimeoutStopsBothOutputsAndAllowsResume)
+{
+  createBase(
+    true, true,
+    {rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false),
+      rclcpp::Parameter("chassis_controller.big_yaw_compensation", true),
+      rclcpp::Parameter("chassis_controller.command_timeout", 0.2)});
+  ignition::msgs::Model feedback;
+  addJoint(feedback, "big_yaw", 0.0, 0.0);
+  expectCommand(feedback, 0.4, 0.0, 0.7, 0.4, 0.0);
+  expectBigYaw(-0.7);
+  expectStopped();
+  expectBigYaw(0.0);
+  expectCommand(feedback, 0.0, 0.3, -0.5, 0.0, 0.3);
+  expectBigYaw(0.5);
+}
+
+TEST_F(BaseParameters, BigYawPowerOffStopsBothOutputsAndAllowsResume)
+{
+  createBase(
+    true, true,
+    {rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false),
+      rclcpp::Parameter("chassis_controller.big_yaw_compensation", true)});
+  ignition::msgs::Model feedback;
+  addJoint(feedback, "big_yaw", 0.0, 0.0);
+  expectCommand(feedback, 0.4, 0.0, 0.7, 0.4, 0.0);
+  expectBigYaw(-0.7);
+  auto power = std::make_shared<std_msgs::msg::Bool>();
+  power->data = false;
+  base_->enable_power_cb(power);
+  expectStopped();
+  expectBigYaw(0.0);
+  power->data = true;
+  base_->enable_power_cb(power);
+  expectCommand(feedback, 0.0, 0.0, -0.6, 0.0, 0.0);
+  expectBigYaw(0.6);
+}
+
+TEST_F(BaseParameters, DisabledCompensationPreservesLegacyOutputs)
+{
+  createBase(
+    true, true,
+    {rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false)});
+  ignition::msgs::Model feedback;
+  addJoint(feedback, "big_yaw", 0.0, 0.0);
+  expectCommand(feedback, 0.4, 0.0, 0.7, 0.4, 0.0);
+  std::lock_guard<std::mutex> lock(mutex_);
+  EXPECT_EQ(big_yaw_samples_, 0u);
+}
+
+TEST_F(BaseParameters, OmittedChassisDoesNotCreateBigYawCompensation)
+{
+  createBase(
+    true, true,
+    {rclcpp::Parameter("modules.chassis", false),
+      rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false),
+      rclcpp::Parameter("chassis_controller.big_yaw_compensation", true)});
+  expectModuleInterfaces(false, false, false);
+  exerciseRefereeCallbacks();
+  std::lock_guard<std::mutex> lock(mutex_);
+  EXPECT_EQ(big_yaw_samples_, 0u);
+}
+
+TEST_F(BaseParameters, EmptyEnabledBigYawTopicIsRejected)
+{
+  rclcpp::NodeOptions options;
+  options.parameter_overrides(
+    {rclcpp::Parameter("robot_name", uniqueName()),
+      rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.shooter", false),
+      rclcpp::Parameter("chassis_controller.big_yaw_compensation", true),
+      rclcpp::Parameter("gz_topics.big_yaw_cmd", "")});
+  EXPECT_THROW(rmoss_gz_base::Rmua19RobotBaseNode{options}, std::invalid_argument);
 }
 
 }  // namespace

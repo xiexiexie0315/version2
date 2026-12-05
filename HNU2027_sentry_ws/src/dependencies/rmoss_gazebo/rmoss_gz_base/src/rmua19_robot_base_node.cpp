@@ -17,6 +17,7 @@
 #include <thread>
 #include <memory>
 #include <string>
+#include <stdexcept>
 
 namespace rmoss_gz_base
 {
@@ -39,6 +40,8 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
   const bool enable_gimbal = node_->declare_parameter<bool>("modules.gimbal", true);
   const bool enable_shooter = node_->declare_parameter<bool>("modules.shooter", true);
   const bool enable_fold = node_->declare_parameter<bool>("modules.fold", false);
+  const bool compensate_big_yaw = node_->declare_parameter<bool>(
+    "chassis_controller.big_yaw_compensation", false);
   is_red_ = (robot_name.find("blue") == std::string::npos);
   // ign topic string
   node_->declare_parameter<std::string>(
@@ -61,8 +64,18 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
       node_, gz_node_, gz_chassis_cmd_topic);
     gz_gimbal_encoder_ = std::make_shared<rmoss_gz_base::IgnGimbalEncoder>(
       node_, gz_node_, gz_joint_state_topic);
+    if (compensate_big_yaw) {
+      const auto gz_big_yaw_cmd_topic = node_->declare_parameter<std::string>(
+        "gz_topics.big_yaw_cmd", "/model/" + robot_name + "/joint/big_yaw/cmd_vel");
+      if (gz_big_yaw_cmd_topic.empty()) {
+        throw std::invalid_argument("gz_topics.big_yaw_cmd must not be empty");
+      }
+      big_yaw_vel_actuator_ = std::make_shared<rmoss_gz_base::IgnGimbalActuator>(
+        node_, gz_node_, "", gz_big_yaw_cmd_topic);
+    }
     chassis_controller_ = std::make_shared<rmoss_gz_base::ChassisController>(
-      node_, chassis_actuator_, gz_gimbal_encoder_->get_position_sensor());
+      node_, chassis_actuator_, gz_gimbal_encoder_->get_position_sensor(),
+      "chassis_controller", big_yaw_vel_actuator_);
   }
   if (enable_gimbal) {
     gimbal_vel_actuator_ = std::make_shared<rmoss_gz_base::IgnGimbalActuator>(
@@ -120,6 +133,9 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
     chassis_actuator_->enable(true);
     gz_gimbal_encoder_->enable(true);
   }
+  if (big_yaw_vel_actuator_) {
+    big_yaw_vel_actuator_->enable(true);
+  }
   if (gimbal_vel_actuator_) {
     gimbal_vel_actuator_->enable(true);
     gz_gimbal_imu_->enable(true);
@@ -153,7 +169,14 @@ void Rmua19RobotBaseNode::enable_power_cb(const std_msgs::msg::Bool::SharedPtr m
 {
   // Only touch modules that were created; power-on does not enable omitted modules.
   if (chassis_actuator_) {
+    if (!msg->data && big_yaw_vel_actuator_) {
+      chassis_controller_->reset();
+      chassis_actuator_->set(geometry_msgs::msg::Twist());
+    }
     chassis_actuator_->enable(msg->data);
+  }
+  if (big_yaw_vel_actuator_) {
+    big_yaw_vel_actuator_->enable(msg->data);
   }
   if (gimbal_vel_actuator_) {
     gimbal_vel_actuator_->enable(msg->data);
