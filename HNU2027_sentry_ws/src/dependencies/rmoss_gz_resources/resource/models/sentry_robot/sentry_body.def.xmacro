@@ -146,7 +146,7 @@
           <lower>0</lower>
           <upper>1.57079633</upper>
           <effort>50</effort>
-          <velocity>2</velocity>
+          <velocity>3</velocity>
         </limit>
         <dynamics>
           <damping>0.2</damping>

@@ -696,7 +696,7 @@ pb2025_sentry_behavior_server:
       tunnel_id: own_tunnel
       goal: -1.2;3.5;0.0
     tunnel_navigation:
-      speed_limit: 0.3
+      speed_limit: 1.5
       posture_timeout: 20.0
       gate_timeout: 5.0
       behavior_tree: $(find-pkg-share pb2025_nav_bringup)/behavior_trees/navigate_to_pose_tunnel.xml

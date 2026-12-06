@@ -90,7 +90,7 @@
         folded_position: 1.57079633
         lower_limit: 0.0
         upper_limit: 1.57079633
-        max_velocity: 1.0
+        max_velocity: 3.0
         position_tolerance: 0.02
         velocity_tolerance: 0.05
         feedback_timeout: 0.3
@@ -103,8 +103,8 @@
           d: 0.0
           imin: -1.0
           imax: 1.0
-          cmdmin: -1.0
-          cmdmax: 1.0
+          cmdmin: -3.0
+          cmdmax: 3.0
           offset: 0.0
       # Additional velocity limits for this model; shared PID tuning stays above.
       max_yaw_velocity: 2.0
