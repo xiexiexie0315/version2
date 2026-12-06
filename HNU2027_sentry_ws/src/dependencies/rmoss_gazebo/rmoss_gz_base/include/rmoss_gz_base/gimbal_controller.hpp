@@ -22,6 +22,8 @@
 
 #include "rclcpp/rclcpp.hpp"
 #include "rmoss_interfaces/msg/gimbal_cmd.hpp"
+#include "rmoss_interfaces/msg/fold_cmd.hpp"
+#include "rmoss_interfaces/msg/fold_state.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "rmoss_interfaces/msg/gimbal.hpp"
 #include "pid.hpp"
@@ -40,7 +42,9 @@ public:
     const std::string & controller_name = "gimbal_controller",
     Actuator<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_actuator = nullptr,
     Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_position_sensor = nullptr,
-    Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_velocity_sensor = nullptr);
+    Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_velocity_sensor = nullptr,
+    Actuator<double>::SharedPtr fold_vel_actuator = nullptr,
+    Sensor<rmoss_interfaces::msg::FoldState>::SharedPtr fold_state_sensor = nullptr);
   ~GimbalController() {}
 
 public:
@@ -53,6 +57,7 @@ public:
   // This enable controls small yaw and pitch; folding must not stop big yaw control.
   void enable(bool enable);
   void enable_big_yaw(bool enable);
+  void enable_fold(bool enable);
   void set_chassis_yaw_rate(double velocity);
   void set_big_yaw_centering(bool enable);
   bool is_big_yaw_centered();
@@ -64,6 +69,14 @@ private:
   void gimbal_state_timer_cb();
   void update_big_yaw();
   bool big_yaw_feedback_fresh();
+  void initialize_fold(const std::string & controller_name);
+  void fold_cb(const rmoss_interfaces::msg::FoldCmd::SharedPtr message);
+  void update_fold();
+  void publish_fold_state();
+  void fold_fault(uint8_t error_code);
+  bool fold_feedback_fresh() const;
+  bool fold_at_position(double position) const;
+  void set_aiming_enabled(bool enable);
 
 private:
   rclcpp::Node::SharedPtr node_;
@@ -97,6 +110,31 @@ private:
   std::chrono::steady_clock::time_point chassis_yaw_rate_stamp_;
   PidParam big_yaw_pid_param_;
   ignition::math::PID big_yaw_pid_;
+  // Fold control shares the gimbal timer and mutex.
+  Actuator<double>::SharedPtr fold_vel_actuator_;
+  Sensor<rmoss_interfaces::msg::FoldState>::SharedPtr fold_state_sensor_;
+  rclcpp::Subscription<rmoss_interfaces::msg::FoldCmd>::SharedPtr fold_cmd_sub_;
+  rclcpp::Publisher<rmoss_interfaces::msg::FoldState>::SharedPtr fold_state_pub_;
+  ignition::math::PID fold_pid_;
+  rmoss_interfaces::msg::FoldState fold_state_;
+  double unfolded_position_{0};
+  double folded_position_{0};
+  double fold_lower_limit_{0};
+  double fold_upper_limit_{0};
+  double fold_max_velocity_{0};
+  double fold_position_tolerance_{0};
+  double fold_velocity_tolerance_{0};
+  double fold_feedback_timeout_{0};
+  double fold_motion_timeout_{0};
+  double fold_target_position_{0};
+  bool fold_enabled_{true};
+  bool fold_feedback_ready_{false};
+  bool fold_command_received_{false};
+  bool fold_moving_{false};
+  uint8_t fold_tid_{0};
+  uint8_t fold_command_{rmoss_interfaces::msg::FoldCmd::UNFOLD};
+  std::chrono::steady_clock::time_point fold_feedback_stamp_;
+  std::chrono::steady_clock::time_point fold_motion_started_;
   // target data
   double target_pitch_{0};
   double target_yaw_{0};

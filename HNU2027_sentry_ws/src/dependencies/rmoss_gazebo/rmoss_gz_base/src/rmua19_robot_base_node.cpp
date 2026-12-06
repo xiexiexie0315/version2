@@ -68,6 +68,14 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
       node_, chassis_actuator_, gz_gimbal_encoder_->get_position_sensor(),
       "chassis_controller");
   }
+  if (enable_fold) {
+    const auto gz_fold_cmd_topic = node_->declare_parameter<std::string>(
+      "gz_topics.fold_cmd", "/model/" + robot_name + "/joint/fold_roll/cmd_vel");
+    fold_vel_actuator_ = std::make_shared<rmoss_gz_base::IgnFoldActuator>(
+      node_, gz_node_, gz_fold_cmd_topic);
+    gz_fold_encoder_ = std::make_shared<rmoss_gz_base::IgnFoldEncoder>(
+      node_, gz_node_, gz_joint_state_topic);
+  }
   if (enable_gimbal) {
     if (compensate_big_yaw && !gz_gimbal_encoder_) {
       gz_gimbal_encoder_ = std::make_shared<rmoss_gz_base::IgnGimbalEncoder>(
@@ -86,11 +94,17 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
       node_, gz_node_, gz_pitch_cmd_topic, gz_yaw_cmd_topic);
     gz_gimbal_imu_ = std::make_shared<rmoss_gz_base::IgnGimbalImu>(
       node_, gz_node_, gz_gimbal_imu_topic);
+  }
+  // The gimbal controller also owns folding when the aiming axes are omitted.
+  if (enable_gimbal || enable_fold) {
     gimbal_controller_ = std::make_shared<rmoss_gz_base::GimbalController>(
-      node_, gimbal_vel_actuator_, gz_gimbal_imu_->get_position_sensor(),
+      node_, gimbal_vel_actuator_,
+      gz_gimbal_imu_ ? gz_gimbal_imu_->get_position_sensor() : nullptr,
       "gimbal_controller", big_yaw_vel_actuator_,
-      compensate_big_yaw ? gz_gimbal_encoder_->get_position_sensor() : nullptr,
-      compensate_big_yaw ? gz_gimbal_encoder_->get_velocity_sensor() : nullptr);
+      big_yaw_vel_actuator_ ? gz_gimbal_encoder_->get_position_sensor() : nullptr,
+      big_yaw_vel_actuator_ ? gz_gimbal_encoder_->get_velocity_sensor() : nullptr,
+      fold_vel_actuator_,
+      gz_fold_encoder_ ? gz_fold_encoder_->get_state_sensor() : nullptr);
     if (chassis_controller_ && big_yaw_vel_actuator_) {
       std::weak_ptr<rmoss_gz_base::GimbalController> gimbal = gimbal_controller_;
       chassis_controller_->set_yaw_rate_callback(
@@ -100,24 +114,6 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
           }
         });
     }
-  }
-  if (enable_fold) {
-    const auto gz_fold_cmd_topic = node_->declare_parameter<std::string>(
-      "gz_topics.fold_cmd", "/model/" + robot_name + "/joint/fold_roll/cmd_vel");
-    fold_vel_actuator_ = std::make_shared<rmoss_gz_base::IgnFoldActuator>(
-      node_, gz_node_, gz_fold_cmd_topic);
-    gz_fold_encoder_ = std::make_shared<rmoss_gz_base::IgnFoldEncoder>(
-      node_, gz_node_, gz_joint_state_topic);
-    if (gimbal_controller_) {
-      gimbal_controller_->enable(false);
-    }
-    fold_controller_ = std::make_shared<rmoss_gz_base::FoldController>(
-      node_, fold_vel_actuator_, gz_fold_encoder_->get_state_sensor(),
-      [this](bool unfolded) {
-        if (gimbal_controller_) {
-          gimbal_controller_->enable(unfolded);
-        }
-      });
   }
   if (enable_shooter) {
     shoot_actuator_ = std::make_shared<rmoss_gz_base::IgnShootActuator>(
@@ -197,8 +193,8 @@ void Rmua19RobotBaseNode::enable_power_cb(const std_msgs::msg::Bool::SharedPtr m
   if (gimbal_vel_actuator_) {
     gimbal_vel_actuator_->enable(msg->data);
   }
-  if (fold_controller_) {
-    fold_controller_->enable(msg->data);
+  if (fold_vel_actuator_) {
+    gimbal_controller_->enable_fold(msg->data);
     fold_vel_actuator_->enable(msg->data);
   }
   if (shoot_actuator_) {

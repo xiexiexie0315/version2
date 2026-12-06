@@ -204,8 +204,9 @@ ros2 launch rmu_gazebo_simulator bringup_sim.launch.py
 `robot_base/fold_cmd` 使用 `rmoss_interfaces/msg/FoldCmd`：
 `command: 1` 请求折叠，`command: 0` 请求展开。
 上层只发送状态，展开角和折叠角由统一参数文件中的
-`fold_controller` 配置，当前模型分别为 0 和 π/2 rad。
-`FoldController` 复用原 PB PID，输出角速度，
+`gimbal_controller.fold` 配置，当前模型分别为 0 和 π/2 rad。
+折叠 PID、限位与完成判断由 `GimbalController` 统一执行，不再创建独立折叠控制器。
+它复用原 PB PID，输出角速度，
 `IgnFoldActuator` 通过 `/model/<robot_name>/joint/fold_roll/cmd_vel`
 交给 Gazebo 原生 `JointController` 执行。
 `IgnFoldEncoder` 从已有 Gazebo joint_state 话题提取 `fold_roll` 反馈，

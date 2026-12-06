@@ -23,6 +23,7 @@
 #include <thread>
 #include <vector>
 
+#include "geometry_msgs/msg/twist.hpp"
 #include "gtest/gtest.h"
 #include "ignition/msgs/imu.pb.h"
 #include "ignition/msgs/model.pb.h"
@@ -53,6 +54,7 @@ protected:
     joint_topic_ = "/world/test_world/model/" + robot_ + "/joint_state";
     fold_topic_ = "/model/" + robot_ + "/joint/fold_roll/cmd_vel";
     yaw_topic_ = "/model/" + robot_ + "/joint/small_yaw/cmd_vel";
+    big_yaw_topic_ = "/model/" + robot_ + "/joint/big_yaw/cmd_vel";
     imu_topic_ = "/world/test_world/model/" + robot_ + "/link/pitch_link/sensor/gimbal_imu/imu";
     rclcpp::NodeOptions options;
     options.arguments({"--ros-args", "-r", "__ns:=/" + robot_});
@@ -64,8 +66,8 @@ protected:
       {"gimbal_controller.yaw_pid.p", 2.0}, {"gimbal_controller.yaw_pid.i", 0.0},
       {"gimbal_controller.yaw_pid.d", 0.0}, {"gimbal_controller.pitch_pid.p", 2.0},
       {"gimbal_controller.pitch_pid.i", 0.0}, {"gimbal_controller.pitch_pid.d", 0.0},
-      {"fold_controller.feedback_timeout", 0.15},
-      {"fold_controller.motion_timeout", motion_timeout}};
+      {"gimbal_controller.fold.feedback_timeout", 0.15},
+      {"gimbal_controller.fold.motion_timeout", motion_timeout}};
     parameters.insert(parameters.end(), extra.begin(), extra.end());
     options.parameter_overrides(parameters);
     base_ = std::make_shared<rmoss_gz_base::Rmua19RobotBaseNode>(options);
@@ -91,6 +93,13 @@ protected:
           std::lock_guard<std::mutex> lock(mutex_);
           yaw_velocity_ = value.data();
           ++yaw_velocities_;
+        }));
+    ASSERT_TRUE(
+      transport_.Subscribe<ignition::msgs::Double>(
+        big_yaw_topic_, [this](const ignition::msgs::Double & value) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          big_yaw_velocity_ = value.data();
+          ++big_yaw_velocities_;
         }));
     joint_pub_ = transport_.Advertise<ignition::msgs::Model>(joint_topic_);
     if (gimbal) {
@@ -202,6 +211,7 @@ protected:
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     transport_.Unsubscribe(fold_topic_);
     transport_.Unsubscribe(yaw_topic_);
+    transport_.Unsubscribe(big_yaw_topic_);
     if (base_) {
       executor_.remove_node(base_->get_node_base_interface());
       executor_.remove_node(driver_);
@@ -210,7 +220,7 @@ protected:
     driver_.reset();
   }
 
-  std::string robot_, joint_topic_, fold_topic_, yaw_topic_, imu_topic_;
+  std::string robot_, joint_topic_, fold_topic_, yaw_topic_, big_yaw_topic_, imu_topic_;
   std::shared_ptr<rmoss_gz_base::Rmua19RobotBaseNode> base_;
   rclcpp::Node::SharedPtr driver_;
   rclcpp::executors::SingleThreadedExecutor executor_;
@@ -223,8 +233,8 @@ protected:
   ignition::msgs::IMU imu_;
   FoldState state_;
   std::mutex mutex_;
-  unsigned int states_{0}, velocities_{0}, yaw_velocities_{0};
-  double velocity_{0}, yaw_velocity_{0};
+  unsigned int states_{0}, velocities_{0}, yaw_velocities_{0}, big_yaw_velocities_{0};
+  double velocity_{0}, yaw_velocity_{0}, big_yaw_velocity_{0};
   bool publish_feedback_{false};
 };
 
@@ -365,6 +375,66 @@ TEST_F(FoldControl, GimbalIsPausedUntilUnfoldedAndDoesNotReplayOldTargets)
   expectYaw(0.0);
   gimbalCommand();
   expectYaw(0.4);
+}
+
+TEST_F(FoldControl, FoldOnlyKeepsAimingInterfacesDisabled)
+{
+  createBase();
+  feedback(0.0);
+  expectState(FoldState::UNFOLDED);
+  EXPECT_EQ(driver_->count_subscribers("/" + robot_ + "/robot_base/gimbal_cmd"), 0u);
+  EXPECT_EQ(driver_->count_subscribers("/" + robot_ + "/cmd_gimbal_joint"), 0u);
+  EXPECT_EQ(driver_->count_publishers("/" + robot_ + "/robot_base/gimbal_state"), 0u);
+  std::lock_guard<std::mutex> lock(mutex_);
+  EXPECT_EQ(yaw_velocities_, 0u);
+}
+
+TEST_F(FoldControl, GimbalFoldParametersControlPidAndVelocityLimit)
+{
+  createBase(
+    false, 2.0, true,
+    {rclcpp::Parameter("gimbal_controller.fold.max_velocity", 0.4),
+      rclcpp::Parameter("gimbal_controller.fold.pid.p", 2.0)});
+  feedback(kFoldedPosition - 0.1);
+  command(FoldCmd::FOLD);
+  expectState(FoldState::FOLDING);
+  expectVelocity(0.2);
+  feedback(0.0);
+  expectVelocity(0.4);
+}
+
+TEST_F(FoldControl, FoldingDoesNotInterruptBigYawCompensation)
+{
+  createBase(
+    true, 2.0, true,
+    {rclcpp::Parameter("modules.chassis", true),
+      rclcpp::Parameter("gimbal_controller.big_yaw_compensation", true)});
+  feedback(0.0);
+  expectState(FoldState::UNFOLDED);
+  gimbalCommand();
+  expectYaw(0.4);
+  auto chassis = driver_->create_publisher<geometry_msgs::msg::Twist>(
+    "/" + robot_ + "/cmd_vel", 10);
+  geometry_msgs::msg::Twist spin;
+  spin.angular.z = 0.6;
+  ASSERT_TRUE(
+    wait(
+      [this, &chassis, &spin]() {
+        chassis->publish(spin);
+        std::lock_guard<std::mutex> lock(mutex_);
+        return big_yaw_velocities_ > 0 && std::abs(big_yaw_velocity_ + 0.6) < 1e-5;
+      }));
+  command(FoldCmd::FOLD);
+  expectState(FoldState::FOLDING);
+  expectYaw(0.0);
+  feedback(kFoldedPosition);
+  expectState(FoldState::FOLDED);
+  ASSERT_TRUE(
+    wait(
+      [this]() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return big_yaw_velocities_ > 0 && std::abs(big_yaw_velocity_ + 0.6) < 1e-5;
+      }));
 }
 
 TEST_F(FoldControl, DisabledFoldModuleDoesNotExposeFoldControl)

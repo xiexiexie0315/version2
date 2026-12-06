@@ -49,7 +49,6 @@ add_library(${PROJECT_NAME} SHARED
   src/pid.cpp
   src/chassis_controller.cpp
   src/gimbal_controller.cpp
-  src/fold_controller.cpp
   src/shooter_controller.cpp
   src/odometry_publisher.cpp
   src/rmua19_robot_base_node.cpp

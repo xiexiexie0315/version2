@@ -23,7 +23,6 @@
 #include "rmoss_gz_base/gz_gimbal_actuator.hpp"
 #include "rmoss_gz_base/gz_fold_actuator.hpp"
 #include "rmoss_gz_base/gz_fold_encoder.hpp"
-#include "rmoss_gz_base/fold_controller.hpp"
 #include "rmoss_gz_base/gz_shoot_actuator.hpp"
 #include "rmoss_gz_base/gz_gimbal_imu.hpp"
 #include "rmoss_gz_base/gz_gimbal_encoder.hpp"
@@ -80,7 +79,6 @@ private:
   std::shared_ptr<rmoss_gz_base::GimbalController> gimbal_controller_;
   std::shared_ptr<rmoss_gz_base::ShooterController> shooter_controller_;
   std::shared_ptr<rmoss_gz_base::OdometryPublisher> odometry_publisher_;
-  std::shared_ptr<rmoss_gz_base::FoldController> fold_controller_;
   //
   bool is_red_;
 };
