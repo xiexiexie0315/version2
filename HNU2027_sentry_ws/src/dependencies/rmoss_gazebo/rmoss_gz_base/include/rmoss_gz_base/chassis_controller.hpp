@@ -16,6 +16,8 @@
 #define RMOSS_GZ_BASE__CHASSIS_CONTROLLER_HPP_
 
 #include <chrono>
+#include <functional>
+#include <mutex>
 #include <memory>
 #include <string>
 
@@ -36,13 +38,16 @@ public:
     rclcpp::Node::SharedPtr node,
     Actuator<geometry_msgs::msg::Twist>::SharedPtr chassis_actuator,
     Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr gimbal_encoder,
-    const std::string & controller_name = "chassis_controller",
-    Actuator<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_actuator = nullptr);
+    const std::string & controller_name = "chassis_controller");
   ~ChassisController() {}
 
 public:
   void set_chassis_pid(struct PidParam pid_param);
   void reset();
+  void enable(bool enable);
+  // Calling this selects local spin control; translation remains a navigation command.
+  void set_spin_enabled(bool enable);
+  void set_yaw_rate_callback(std::function<void(double)> callback);
 
 private:
   void chassis_cb(const rmoss_interfaces::msg::ChassisCmd::SharedPtr msg);
@@ -57,7 +62,7 @@ private:
   rclcpp::TimerBase::SharedPtr controller_timer_;
   // actuator and sensor
   Actuator<geometry_msgs::msg::Twist>::SharedPtr chassis_actuator_;
-  Actuator<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_actuator_;
+  std::function<void(double)> yaw_rate_callback_;
   Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr gimbal_encoder_;
   // target data
   double target_vx_{0};
@@ -75,6 +80,11 @@ private:
   // flag
   bool update_pid_flag_{true};
   bool follow_mode_flag_{true};
+  bool enabled_{true};
+  bool lower_controller_spin_control_{false};
+  bool spin_enabled_{true};
+  double spin_speed_{0};
+  std::mutex mutex_;
 };
 
 

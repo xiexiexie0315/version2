@@ -27,8 +27,13 @@ GimbalController::GimbalController(
   rclcpp::Node::SharedPtr node,
   Actuator<rmoss_interfaces::msg::Gimbal>::SharedPtr gimbal_vel_actuator,
   Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr gimbal_pos_sensor,
-  const std::string & controller_name)
-: node_(node), gimbal_vel_actuator_(gimbal_vel_actuator), gimbal_pos_sensor_(gimbal_pos_sensor)
+  const std::string & controller_name,
+  Actuator<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_actuator,
+  Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_position_sensor,
+  Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_velocity_sensor)
+: node_(node), gimbal_vel_actuator_(gimbal_vel_actuator), gimbal_pos_sensor_(gimbal_pos_sensor),
+  big_yaw_actuator_(big_yaw_actuator), big_yaw_position_sensor_(big_yaw_position_sensor),
+  big_yaw_velocity_sensor_(big_yaw_velocity_sensor)
 {
   // parameter
   declare_pid_parameter(node_, controller_name + ".pitch_pid");
@@ -69,6 +74,52 @@ GimbalController::GimbalController(
       feedback_stamp_ = std::chrono::steady_clock::now();
       feedback_ready_ = true;
     });
+  if (big_yaw_actuator_) {
+    if (!big_yaw_position_sensor_ || !big_yaw_velocity_sensor_) {
+      throw std::invalid_argument("Big yaw control requires position and velocity sensors");
+    }
+    const auto name = controller_name + ".big_yaw";
+    big_yaw_max_velocity_ = node_->declare_parameter<double>(name + ".max_velocity", 10.0);
+    big_yaw_position_tolerance_ = node_->declare_parameter<double>(
+      name + ".position_tolerance", 0.02);
+    big_yaw_velocity_tolerance_ = node_->declare_parameter<double>(
+      name + ".velocity_tolerance", 0.05);
+    big_yaw_feedback_timeout_ = node_->declare_parameter<double>(name + ".feedback_timeout", 0.3);
+    big_yaw_command_timeout_ = node_->declare_parameter<double>(name + ".command_timeout", 0.3);
+    for (const auto value : {big_yaw_max_velocity_, big_yaw_position_tolerance_,
+        big_yaw_velocity_tolerance_, big_yaw_feedback_timeout_, big_yaw_command_timeout_})
+    {
+      if (!std::isfinite(value) || value <= 0.0) {
+        throw std::invalid_argument(name + " limits and timeouts must be finite and positive");
+      }
+    }
+    declare_pid_parameter(node_, name + ".center_pid");
+    get_pid_parameter(node_, name + ".center_pid", big_yaw_pid_param_);
+    big_yaw_pid_.Init(
+      big_yaw_pid_param_.p, big_yaw_pid_param_.i, big_yaw_pid_param_.d,
+      big_yaw_pid_param_.imax, big_yaw_pid_param_.imin, big_yaw_pid_param_.cmdmax,
+      big_yaw_pid_param_.cmdmin, big_yaw_pid_param_.offset);
+    big_yaw_position_sensor_->add_callback(
+      [this](const rmoss_interfaces::msg::Gimbal & data, const rclcpp::Time &) {
+        if (!std::isfinite(data.yaw)) {
+          return;
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        big_yaw_position_ = std::remainder(data.yaw, 2 * M_PI);
+        big_yaw_position_stamp_ = std::chrono::steady_clock::now();
+        big_yaw_position_ready_ = true;
+      });
+    big_yaw_velocity_sensor_->add_callback(
+      [this](const rmoss_interfaces::msg::Gimbal & data, const rclcpp::Time &) {
+        if (!std::isfinite(data.yaw)) {
+          return;
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        big_yaw_velocity_ = data.yaw;
+        big_yaw_velocity_stamp_ = std::chrono::steady_clock::now();
+        big_yaw_velocity_ready_ = true;
+      });
+  }
   // ros pub and sub
   using namespace std::placeholders;
   auto rmoss_gimbal_cmd_topic = "robot_base/gimbal_cmd";
@@ -95,6 +146,7 @@ GimbalController::GimbalController(
 void GimbalController::update()
 {
   std::lock_guard<std::mutex> lock(mutex_);
+  update_big_yaw();
   rmoss_interfaces::msg::Gimbal cmd;
   if (!enabled_ || !feedback_ready_ ||
     (feedback_timeout_ > 0 &&
@@ -121,6 +173,88 @@ void GimbalController::update()
   }
   // set CMD
   gimbal_vel_actuator_->set(cmd);
+}
+
+bool GimbalController::big_yaw_feedback_fresh()
+{
+  const auto now = std::chrono::steady_clock::now();
+  return big_yaw_position_ready_ && big_yaw_velocity_ready_ &&
+         std::chrono::duration<double>(now - big_yaw_position_stamp_).count() <=
+         big_yaw_feedback_timeout_ &&
+         std::chrono::duration<double>(now - big_yaw_velocity_stamp_).count() <=
+         big_yaw_feedback_timeout_;
+}
+
+void GimbalController::update_big_yaw()
+{
+  if (!big_yaw_actuator_) {
+    return;
+  }
+  rmoss_interfaces::msg::Gimbal cmd;
+  if (!big_yaw_enabled_) {
+    big_yaw_pid_.Reset();
+  } else if (big_yaw_centering_) {
+    if (big_yaw_feedback_fresh()) {
+      cmd.yaw = big_yaw_pid_.Update(big_yaw_position_, pid_period_);
+    } else {
+      big_yaw_pid_.Reset();
+    }
+  } else {
+    const auto age = std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - chassis_yaw_rate_stamp_).count();
+    if (chassis_yaw_rate_ready_ && age <= big_yaw_command_timeout_) {
+      // Feed forward the final chassis output, independently of small yaw and pitch.
+      cmd.yaw = -chassis_yaw_rate_;
+    }
+  }
+  cmd.yaw = std::clamp<double>(cmd.yaw, -big_yaw_max_velocity_, big_yaw_max_velocity_);
+  big_yaw_actuator_->set(cmd);
+}
+
+void GimbalController::set_chassis_yaw_rate(double velocity)
+{
+  if (!std::isfinite(velocity)) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  chassis_yaw_rate_ = velocity;
+  chassis_yaw_rate_stamp_ = std::chrono::steady_clock::now();
+  chassis_yaw_rate_ready_ = true;
+}
+
+void GimbalController::set_big_yaw_centering(bool enable)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (big_yaw_centering_ != enable) {
+    big_yaw_centering_ = enable;
+    big_yaw_pid_.Reset();
+    if (big_yaw_actuator_) {
+      big_yaw_actuator_->set(rmoss_interfaces::msg::Gimbal());
+    }
+  }
+}
+
+bool GimbalController::is_big_yaw_centered()
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  return big_yaw_actuator_ && big_yaw_enabled_ && big_yaw_centering_ &&
+         big_yaw_feedback_fresh() &&
+         std::abs(big_yaw_position_) <= big_yaw_position_tolerance_ &&
+         std::abs(big_yaw_velocity_) <= big_yaw_velocity_tolerance_;
+}
+
+void GimbalController::enable_big_yaw(bool enable)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (big_yaw_enabled_ == enable) {
+    return;
+  }
+  big_yaw_enabled_ = enable;
+  chassis_yaw_rate_ready_ = false;
+  big_yaw_pid_.Reset();
+  if (!enable && big_yaw_actuator_) {
+    big_yaw_actuator_->set(rmoss_interfaces::msg::Gimbal());
+  }
 }
 
 void GimbalController::gimbal_state_timer_cb()

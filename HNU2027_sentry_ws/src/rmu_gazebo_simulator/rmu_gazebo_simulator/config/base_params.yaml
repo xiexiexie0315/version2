@@ -61,8 +61,26 @@
     chassis_controller:
       follow_yaw: false
       command_timeout: 0.3
-      big_yaw_compensation: true
+      # The lower controller owns chassis rotation; incoming angular.z is ignored.
+      lower_controller_spin_control: true
+      spin_speed: 3.14
     gimbal_controller:
+      big_yaw_compensation: true
+      big_yaw:
+        max_velocity: 10.0
+        position_tolerance: 0.02
+        velocity_tolerance: 0.05
+        feedback_timeout: 0.3
+        command_timeout: 0.3
+        center_pid:
+          p: 5.0
+          i: 0.0
+          d: 0.0
+          imin: -1.0
+          imax: 1.0
+          cmdmin: -10.0
+          cmdmax: 10.0
+          offset: 0.0
       # Additional velocity limits for this model; shared PID tuning stays above.
       max_yaw_velocity: 2.0
       max_pitch_velocity: 2.0

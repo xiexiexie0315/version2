@@ -586,9 +586,9 @@ TEST_F(BaseParameters, BigYawCompensatesBothDirectionsWithoutChangingTranslation
 {
   createBase(
     true, true,
-    {rclcpp::Parameter("modules.gimbal", false),
+    {rclcpp::Parameter("modules.gimbal", true),
       rclcpp::Parameter("modules.shooter", false),
-      rclcpp::Parameter("chassis_controller.big_yaw_compensation", true)});
+      rclcpp::Parameter("gimbal_controller.big_yaw_compensation", true)});
   ignition::msgs::Model feedback;
   addJoint(feedback, "big_yaw", kPi / 2.0, 0.0);
   addJoint(feedback, "small_yaw", 0.8, 0.0);
@@ -603,9 +603,9 @@ TEST_F(BaseParameters, BigYawCompensatesFinalFollowModeVelocity)
 {
   createBase(
     true, true,
-    {rclcpp::Parameter("modules.gimbal", false),
+    {rclcpp::Parameter("modules.gimbal", true),
       rclcpp::Parameter("modules.shooter", false),
-      rclcpp::Parameter("chassis_controller.big_yaw_compensation", true),
+      rclcpp::Parameter("gimbal_controller.big_yaw_compensation", true),
       rclcpp::Parameter("chassis_controller.follow_yaw_pid.p", 2.0),
       rclcpp::Parameter("chassis_controller.follow_yaw_pid.i", 0.0),
       rclcpp::Parameter("chassis_controller.follow_yaw_pid.d", 0.0)});
@@ -634,9 +634,9 @@ TEST_F(BaseParameters, BigYawTimeoutStopsBothOutputsAndAllowsResume)
 {
   createBase(
     true, true,
-    {rclcpp::Parameter("modules.gimbal", false),
+    {rclcpp::Parameter("modules.gimbal", true),
       rclcpp::Parameter("modules.shooter", false),
-      rclcpp::Parameter("chassis_controller.big_yaw_compensation", true),
+      rclcpp::Parameter("gimbal_controller.big_yaw_compensation", true),
       rclcpp::Parameter("chassis_controller.command_timeout", 0.2)});
   ignition::msgs::Model feedback;
   addJoint(feedback, "big_yaw", 0.0, 0.0);
@@ -652,9 +652,9 @@ TEST_F(BaseParameters, BigYawPowerOffStopsBothOutputsAndAllowsResume)
 {
   createBase(
     true, true,
-    {rclcpp::Parameter("modules.gimbal", false),
+    {rclcpp::Parameter("modules.gimbal", true),
       rclcpp::Parameter("modules.shooter", false),
-      rclcpp::Parameter("chassis_controller.big_yaw_compensation", true)});
+      rclcpp::Parameter("gimbal_controller.big_yaw_compensation", true)});
   ignition::msgs::Model feedback;
   addJoint(feedback, "big_yaw", 0.0, 0.0);
   expectCommand(feedback, 0.4, 0.0, 0.7, 0.4, 0.0);
@@ -690,7 +690,7 @@ TEST_F(BaseParameters, OmittedChassisDoesNotCreateBigYawCompensation)
     {rclcpp::Parameter("modules.chassis", false),
       rclcpp::Parameter("modules.gimbal", false),
       rclcpp::Parameter("modules.shooter", false),
-      rclcpp::Parameter("chassis_controller.big_yaw_compensation", true)});
+      rclcpp::Parameter("gimbal_controller.big_yaw_compensation", true)});
   expectModuleInterfaces(false, false, false);
   exerciseRefereeCallbacks();
   std::lock_guard<std::mutex> lock(mutex_);
@@ -702,9 +702,9 @@ TEST_F(BaseParameters, EmptyEnabledBigYawTopicIsRejected)
   rclcpp::NodeOptions options;
   options.parameter_overrides(
     {rclcpp::Parameter("robot_name", uniqueName()),
-      rclcpp::Parameter("modules.gimbal", false),
+      rclcpp::Parameter("modules.gimbal", true),
       rclcpp::Parameter("modules.shooter", false),
-      rclcpp::Parameter("chassis_controller.big_yaw_compensation", true),
+      rclcpp::Parameter("gimbal_controller.big_yaw_compensation", true),
       rclcpp::Parameter("gz_topics.big_yaw_cmd", "")});
   EXPECT_THROW(rmoss_gz_base::Rmua19RobotBaseNode{options}, std::invalid_argument);
 }

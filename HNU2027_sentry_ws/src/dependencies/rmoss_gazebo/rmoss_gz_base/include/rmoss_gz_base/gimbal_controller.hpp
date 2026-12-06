@@ -37,7 +37,10 @@ public:
     rclcpp::Node::SharedPtr node,
     Actuator<rmoss_interfaces::msg::Gimbal>::SharedPtr gimbal_vel_actuator,
     Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr gimbal_pos_sensor,
-    const std::string & controller_name = "gimbal_controller");
+    const std::string & controller_name = "gimbal_controller",
+    Actuator<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_actuator = nullptr,
+    Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_position_sensor = nullptr,
+    Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_velocity_sensor = nullptr);
   ~GimbalController() {}
 
 public:
@@ -47,13 +50,20 @@ public:
   // void set_yaw_motor_limit(double min, double max) {}
   // void set_pitch_motor_limit(double min, double max) {}
   void reset();
+  // This enable controls small yaw and pitch; folding must not stop big yaw control.
   void enable(bool enable);
+  void enable_big_yaw(bool enable);
+  void set_chassis_yaw_rate(double velocity);
+  void set_big_yaw_centering(bool enable);
+  bool is_big_yaw_centered();
 
 private:
   void gimbal_cb(const rmoss_interfaces::msg::GimbalCmd::SharedPtr msg);
   void gimbal_joint_cb(const sensor_msgs::msg::JointState::SharedPtr msg);
   void update();
   void gimbal_state_timer_cb();
+  void update_big_yaw();
+  bool big_yaw_feedback_fresh();
 
 private:
   rclcpp::Node::SharedPtr node_;
@@ -66,6 +76,27 @@ private:
   // control interface
   Actuator<rmoss_interfaces::msg::Gimbal>::SharedPtr gimbal_vel_actuator_;
   Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr gimbal_pos_sensor_;
+  Actuator<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_actuator_;
+  Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_position_sensor_;
+  Sensor<rmoss_interfaces::msg::Gimbal>::SharedPtr big_yaw_velocity_sensor_;
+  double chassis_yaw_rate_{0};
+  double big_yaw_position_{0};
+  double big_yaw_velocity_{0};
+  double big_yaw_max_velocity_{0};
+  double big_yaw_position_tolerance_{0};
+  double big_yaw_velocity_tolerance_{0};
+  double big_yaw_feedback_timeout_{0};
+  double big_yaw_command_timeout_{0};
+  bool big_yaw_enabled_{true};
+  bool big_yaw_centering_{false};
+  bool big_yaw_position_ready_{false};
+  bool big_yaw_velocity_ready_{false};
+  bool chassis_yaw_rate_ready_{false};
+  std::chrono::steady_clock::time_point big_yaw_position_stamp_;
+  std::chrono::steady_clock::time_point big_yaw_velocity_stamp_;
+  std::chrono::steady_clock::time_point chassis_yaw_rate_stamp_;
+  PidParam big_yaw_pid_param_;
+  ignition::math::PID big_yaw_pid_;
   // target data
   double target_pitch_{0};
   double target_yaw_{0};

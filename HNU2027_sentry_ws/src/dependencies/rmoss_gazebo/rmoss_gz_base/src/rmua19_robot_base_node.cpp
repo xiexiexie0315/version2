@@ -41,7 +41,7 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
   const bool enable_shooter = node_->declare_parameter<bool>("modules.shooter", true);
   const bool enable_fold = node_->declare_parameter<bool>("modules.fold", false);
   const bool compensate_big_yaw = node_->declare_parameter<bool>(
-    "chassis_controller.big_yaw_compensation", false);
+    "gimbal_controller.big_yaw_compensation", false);
   is_red_ = (robot_name.find("blue") == std::string::npos);
   // ign topic string
   node_->declare_parameter<std::string>(
@@ -64,6 +64,15 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
       node_, gz_node_, gz_chassis_cmd_topic);
     gz_gimbal_encoder_ = std::make_shared<rmoss_gz_base::IgnGimbalEncoder>(
       node_, gz_node_, gz_joint_state_topic);
+    chassis_controller_ = std::make_shared<rmoss_gz_base::ChassisController>(
+      node_, chassis_actuator_, gz_gimbal_encoder_->get_position_sensor(),
+      "chassis_controller");
+  }
+  if (enable_gimbal) {
+    if (compensate_big_yaw && !gz_gimbal_encoder_) {
+      gz_gimbal_encoder_ = std::make_shared<rmoss_gz_base::IgnGimbalEncoder>(
+        node_, gz_node_, gz_joint_state_topic);
+    }
     if (compensate_big_yaw) {
       const auto gz_big_yaw_cmd_topic = node_->declare_parameter<std::string>(
         "gz_topics.big_yaw_cmd", "/model/" + robot_name + "/joint/big_yaw/cmd_vel");
@@ -73,17 +82,24 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
       big_yaw_vel_actuator_ = std::make_shared<rmoss_gz_base::IgnGimbalActuator>(
         node_, gz_node_, "", gz_big_yaw_cmd_topic);
     }
-    chassis_controller_ = std::make_shared<rmoss_gz_base::ChassisController>(
-      node_, chassis_actuator_, gz_gimbal_encoder_->get_position_sensor(),
-      "chassis_controller", big_yaw_vel_actuator_);
-  }
-  if (enable_gimbal) {
     gimbal_vel_actuator_ = std::make_shared<rmoss_gz_base::IgnGimbalActuator>(
       node_, gz_node_, gz_pitch_cmd_topic, gz_yaw_cmd_topic);
     gz_gimbal_imu_ = std::make_shared<rmoss_gz_base::IgnGimbalImu>(
       node_, gz_node_, gz_gimbal_imu_topic);
     gimbal_controller_ = std::make_shared<rmoss_gz_base::GimbalController>(
-      node_, gimbal_vel_actuator_, gz_gimbal_imu_->get_position_sensor());
+      node_, gimbal_vel_actuator_, gz_gimbal_imu_->get_position_sensor(),
+      "gimbal_controller", big_yaw_vel_actuator_,
+      compensate_big_yaw ? gz_gimbal_encoder_->get_position_sensor() : nullptr,
+      compensate_big_yaw ? gz_gimbal_encoder_->get_velocity_sensor() : nullptr);
+    if (chassis_controller_ && big_yaw_vel_actuator_) {
+      std::weak_ptr<rmoss_gz_base::GimbalController> gimbal = gimbal_controller_;
+      chassis_controller_->set_yaw_rate_callback(
+        [gimbal](double velocity) {
+          if (auto controller = gimbal.lock()) {
+            controller->set_chassis_yaw_rate(velocity);
+          }
+        });
+    }
   }
   if (enable_fold) {
     const auto gz_fold_cmd_topic = node_->declare_parameter<std::string>(
@@ -131,6 +147,8 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
   // enable actuator and sensor
   if (chassis_actuator_) {
     chassis_actuator_->enable(true);
+  }
+  if (gz_gimbal_encoder_) {
     gz_gimbal_encoder_->enable(true);
   }
   if (big_yaw_vel_actuator_) {
@@ -169,13 +187,11 @@ void Rmua19RobotBaseNode::enable_power_cb(const std_msgs::msg::Bool::SharedPtr m
 {
   // Only touch modules that were created; power-on does not enable omitted modules.
   if (chassis_actuator_) {
-    if (!msg->data && big_yaw_vel_actuator_) {
-      chassis_controller_->reset();
-      chassis_actuator_->set(geometry_msgs::msg::Twist());
-    }
+    chassis_controller_->enable(msg->data);
     chassis_actuator_->enable(msg->data);
   }
   if (big_yaw_vel_actuator_) {
+    gimbal_controller_->enable_big_yaw(msg->data);
     big_yaw_vel_actuator_->enable(msg->data);
   }
   if (gimbal_vel_actuator_) {

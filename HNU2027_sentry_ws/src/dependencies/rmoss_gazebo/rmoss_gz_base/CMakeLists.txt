@@ -126,6 +126,14 @@ if(BUILD_TESTING)
   ament_target_dependencies(test_chassis_parameterization ${dependencies})
   target_link_libraries(test_chassis_parameterization ${PROJECT_NAME})
 
+  ament_add_gtest(test_controller_coordination test/test_controller_coordination.cpp
+    SKIP_LINKING_MAIN_LIBRARIES
+    ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=228
+    TIMEOUT 45
+  )
+  ament_target_dependencies(test_controller_coordination ${dependencies})
+  target_link_libraries(test_controller_coordination ${PROJECT_NAME})
+
   ament_add_gtest(test_pid_parameters test/test_pid_parameters.cpp
     SKIP_LINKING_MAIN_LIBRARIES
     ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=231
