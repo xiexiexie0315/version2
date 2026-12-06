@@ -47,7 +47,7 @@ public:
 class PostureControl : public ::testing::Test
 {
 protected:
-  void createControllers()
+  void createControllers(bool scan_enabled = false, double scan_speed = 0.2)
   {
     static unsigned int sequence = 0;
     const auto name = "posture_control_" + std::to_string(sequence++);
@@ -59,6 +59,8 @@ protected:
         rclcpp::Parameter("chassis_controller.spin_speed", 0.7),
         rclcpp::Parameter("chassis_controller.command_timeout", 0.15),
         rclcpp::Parameter("gimbal_controller.posture.enabled", true),
+        rclcpp::Parameter("gimbal_controller.big_yaw.scan.enabled", scan_enabled),
+        rclcpp::Parameter("gimbal_controller.big_yaw.scan.speed", scan_speed),
         rclcpp::Parameter("gimbal_controller.posture.center_timeout", 0.35),
         rclcpp::Parameter("gimbal_controller.posture.transition_timeout", 1.5),
         rclcpp::Parameter("gimbal_controller.big_yaw.center_pid.p", 2.0),
@@ -427,6 +429,50 @@ TEST_F(PostureControl, UnfoldingStillRequiresSettledVelocityBeforeMotionTimeout)
   expectState(PostureState::FAULT, 1);
   EXPECT_EQ(state_.error_code, PostureState::FOLD_TIMEOUT);
   EXPECT_EQ(fold_state_.error_code, FoldState::MOTION_TIMEOUT);
+}
+
+TEST_F(PostureControl, ScanPausesThroughTunnelAndUnfoldingThenResumes)
+{
+  createControllers(true);
+  ASSERT_TRUE(wait([this]() {return std::abs(big_output_->last.yaw + 0.5) < 1e-5;}));
+  yaw_ = 0.3;
+  request(PostureCmd::TUNNEL, 1);
+  expectState(PostureState::CENTERING, 1);
+  EXPECT_NEAR(big_output_->last.yaw, -0.6, 1e-5);
+  yaw_ = 0.0;
+  expectState(PostureState::FOLDING, 1);
+  EXPECT_NEAR(big_output_->last.yaw, 0.0, 1e-5);
+  fold_ = kFolded;
+  expectState(PostureState::TUNNEL_READY, 1);
+  EXPECT_NEAR(big_output_->last.yaw, 0.0, 1e-5);
+  request(PostureCmd::NORMAL, 2);
+  expectState(PostureState::UNFOLDING, 2);
+  EXPECT_NEAR(big_output_->last.yaw, 0.0, 1e-5);
+  fold_ = 0.0;
+  expectState(PostureState::NORMAL_READY, 2);
+  ASSERT_TRUE(
+    wait(
+      [this]() {
+        return std::abs(big_output_->last.yaw + 0.5) < 1e-5 &&
+        std::abs(chassis_output_->last.angular.z - 0.7) < 1e-5;
+      }));
+}
+
+TEST_F(PostureControl, LatchedPostureFaultBlocksScanUntilANewNormalRequestSucceeds)
+{
+  createControllers(true);
+  normal();
+  ASSERT_TRUE(wait([this]() {return std::abs(big_output_->last.yaw + 0.5) < 1e-5;}));
+  fold_ = 0.04;
+  expectState(PostureState::FAULT, 2);
+  EXPECT_NEAR(big_output_->last.yaw, 0.0, 1e-5);
+  fold_ = 0.0;
+  holdFor(0.4);
+  EXPECT_EQ(state_.state, PostureState::FAULT);
+  EXPECT_NEAR(big_output_->last.yaw, 0.0, 1e-5);
+  request(PostureCmd::NORMAL, 3);
+  expectState(PostureState::NORMAL_READY, 3);
+  ASSERT_TRUE(wait([this]() {return std::abs(big_output_->last.yaw + 0.5) < 1e-5;}));
 }
 
 }  // namespace

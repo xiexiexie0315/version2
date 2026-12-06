@@ -108,6 +108,13 @@ GimbalController::GimbalController(
         throw std::invalid_argument(name + " limits and timeouts must be finite and positive");
       }
     }
+    big_yaw_scan_enabled_ = node_->declare_parameter<bool>(name + ".scan.enabled", false);
+    big_yaw_scan_speed_ = node_->declare_parameter<double>(name + ".scan.speed", 0.0);
+    if (!std::isfinite(big_yaw_scan_speed_) ||
+      std::abs(big_yaw_scan_speed_) > big_yaw_max_velocity_)
+    {
+      throw std::invalid_argument(name + ".scan.speed must be finite and within max_velocity");
+    }
     declare_pid_parameter(node_, name + ".center_pid");
     get_pid_parameter(node_, name + ".center_pid", big_yaw_pid_param_);
     big_yaw_pid_.Init(
@@ -242,6 +249,13 @@ void GimbalController::update_big_yaw()
     if (chassis_yaw_rate_ready_ && age <= big_yaw_command_timeout_) {
       // Feed forward the final chassis output, independently of small yaw and pitch.
       cmd.yaw = -chassis_yaw_rate_;
+      const bool normal_posture = !posture_enabled_ || !posture_command_received_ ||
+        posture_state_.state == posture_state_.NORMAL_READY;
+      // Centering has priority; scanning resumes only in normal posture.
+      // Keep the original compensation when scanning is disabled or feedback is stale.
+      if (big_yaw_scan_enabled_ && normal_posture && big_yaw_feedback_fresh()) {
+        cmd.yaw += big_yaw_scan_speed_;
+      }
     }
   }
   cmd.yaw = std::clamp<double>(cmd.yaw, -big_yaw_max_velocity_, big_yaw_max_velocity_);

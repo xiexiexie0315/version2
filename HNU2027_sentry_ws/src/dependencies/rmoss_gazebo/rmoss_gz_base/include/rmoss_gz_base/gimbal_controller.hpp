@@ -110,6 +110,8 @@ private:
   double big_yaw_position_{0};
   double big_yaw_velocity_{0};
   double big_yaw_max_velocity_{0};
+  bool big_yaw_scan_enabled_{false};
+  double big_yaw_scan_speed_{0};
   double big_yaw_position_tolerance_{0};
   double big_yaw_velocity_tolerance_{0};
   double big_yaw_feedback_timeout_{0};

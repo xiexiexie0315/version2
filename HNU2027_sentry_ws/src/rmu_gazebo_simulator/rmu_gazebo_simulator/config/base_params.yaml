@@ -72,6 +72,10 @@
       big_yaw_compensation: true
       big_yaw:
         max_velocity: 10.0
+        # Continuous platform scan, added to chassis rotation compensation.
+        scan:
+          enabled: true
+          speed: 1.0  # rad/s; signed direction, zero keeps compensation only.
         position_tolerance: 0.02
         velocity_tolerance: 0.05
         feedback_timeout: 0.3

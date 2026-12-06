@@ -17,6 +17,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -43,7 +44,8 @@ protected:
   using Gimbal = rmoss_interfaces::msg::Gimbal;
 
   void createControllers(
-    bool lower_controller_spin_control = false, double timeout = 0.3, double limit = 10.0)
+    bool lower_controller_spin_control = false, double timeout = 0.3, double limit = 10.0,
+    bool scan_enabled = false, double scan_speed = 0.0)
   {
     static unsigned int sequence = 0;
     rclcpp::NodeOptions options;
@@ -55,6 +57,8 @@ protected:
         rclcpp::Parameter("chassis_controller.spin_speed", 0.7),
         rclcpp::Parameter("gimbal_controller.big_yaw.center_pid.p", 2.0),
         rclcpp::Parameter("gimbal_controller.big_yaw.max_velocity", limit),
+        rclcpp::Parameter("gimbal_controller.big_yaw.scan.enabled", scan_enabled),
+        rclcpp::Parameter("gimbal_controller.big_yaw.scan.speed", scan_speed),
         rclcpp::Parameter("gimbal_controller.big_yaw.feedback_timeout", 0.08),
         rclcpp::Parameter("gimbal_controller.big_yaw.command_timeout", 0.08)});
     node_ = std::make_shared<rclcpp::Node>(
@@ -255,6 +259,139 @@ TEST_F(ControllerCoordination, BigYawVelocityLimitDoesNotChangeChassisVelocity)
 {
   createControllers(true, 0.3, 0.4);
   ASSERT_TRUE(wait([this]() {return outputs(0.0, 0.0, 0.7, -0.4);}));
+}
+
+TEST_F(ControllerCoordination, DisabledScanPreservesOriginalCompensation)
+{
+  createControllers(true, 0.3, 10.0, false, 0.5);
+  ASSERT_TRUE(wait([this]() {return outputs(0.0, 0.0, 0.7, -0.7);}));
+}
+
+TEST_F(ControllerCoordination, ZeroScanPreservesOriginalCompensation)
+{
+  createControllers(true, 0.3, 10.0, true, 0.0);
+  ASSERT_TRUE(wait([this]() {return outputs(0.0, 0.0, 0.7, -0.7);}));
+}
+
+TEST_F(ControllerCoordination, PositiveScanAddsToCompensationAndPreservesTranslation)
+{
+  createControllers(true, 0.3, 10.0, true, 0.2);
+  geometry_msgs::msg::Twist msg;
+  msg.linear.x = 0.4;
+  msg.linear.y = 0.2;
+  ASSERT_TRUE(
+    wait(
+      [this, &msg]() {
+        feedback(0.0, 0.0);
+        command_pub_->publish(msg);
+        return outputs(0.4, 0.2, 0.7, -0.5);
+      }));
+}
+
+TEST_F(ControllerCoordination, NegativeScanChangesDirectionAndRespectsCombinedLimit)
+{
+  createControllers(true, 0.3, 0.8, true, -0.5);
+  ASSERT_TRUE(
+    wait(
+      [this]() {
+        feedback(0.0, 0.0);
+        return outputs(0.0, 0.0, 0.7, -0.8);
+      }));
+}
+
+TEST_F(ControllerCoordination, StoppedChassisAllowsPlatformScan)
+{
+  createControllers(true, 0.3, 10.0, true, 0.2);
+  chassis_->set_spin_enabled(false);
+  ASSERT_TRUE(
+    wait(
+      [this]() {
+        feedback(0.0, 0.0);
+        return outputs(0.0, 0.0, 0.0, 0.2);
+      }));
+}
+
+TEST_F(ControllerCoordination, CenteringOverridesScanAndReleaseResumesIt)
+{
+  createControllers(true, 0.3, 10.0, true, 0.2);
+  chassis_->set_spin_enabled(false);
+  gimbal_->set_big_yaw_centering(true);
+  ASSERT_TRUE(
+    wait(
+      [this]() {
+        feedback(0.2, 0.0);
+        return std::abs(big_output_->last.yaw + 0.4) < 1e-5;
+      }));
+  gimbal_->set_big_yaw_centering(false);
+  ASSERT_TRUE(
+    wait(
+      [this]() {
+        feedback(0.2, 0.0);
+        return outputs(0.0, 0.0, 0.0, 0.2);
+      }));
+}
+
+TEST_F(ControllerCoordination, StaleEncoderFeedbackRemovesOnlyTheScanAddition)
+{
+  createControllers(true, 0.3, 10.0, true, 0.2);
+  ASSERT_TRUE(
+    wait(
+      [this]() {
+        feedback(0.0, 0.0);
+        return outputs(0.0, 0.0, 0.7, -0.5);
+      }));
+  ASSERT_TRUE(wait([this]() {return outputs(0.0, 0.0, 0.7, -0.7);}));
+}
+
+TEST_F(ControllerCoordination, MissingChassisUpdatesStopCompensationAndScan)
+{
+  createControllers(true, 0.3, 10.0, true, 0.2);
+  ASSERT_TRUE(
+    wait(
+      [this]() {
+        feedback(0.0, 0.0);
+        return outputs(0.0, 0.0, 0.7, -0.5);
+      }));
+  chassis_.reset();
+  ASSERT_TRUE(
+    wait(
+      [this]() {
+        feedback(0.0, 0.0);
+        return big_output_->last.yaw == 0.0;
+      }));
+}
+
+TEST_F(ControllerCoordination, BigYawDisableOverridesScan)
+{
+  createControllers(true, 0.3, 10.0, true, 0.2);
+  ASSERT_TRUE(
+    wait(
+      [this]() {
+        feedback(0.0, 0.0);
+        return outputs(0.0, 0.0, 0.7, -0.5);
+      }));
+  gimbal_->enable_big_yaw(false);
+  ASSERT_TRUE(wait([this]() {return big_output_->last.yaw == 0.0;}));
+}
+
+TEST(GimbalScanParameters, RejectsNonfiniteAndOutOfRangeSpeeds)
+{
+  for (const double speed : {std::numeric_limits<double>::quiet_NaN(),
+      std::numeric_limits<double>::infinity(), 10.1, -10.1})
+  {
+    rclcpp::NodeOptions options;
+    options.parameter_overrides(
+      {rclcpp::Parameter("gimbal_controller.big_yaw.scan.enabled", true),
+        rclcpp::Parameter("gimbal_controller.big_yaw.scan.speed", speed)});
+    auto node = std::make_shared<rclcpp::Node>("invalid_scan_parameters", options);
+    auto actuator = std::make_shared<RecordingActuator<rmoss_interfaces::msg::Gimbal>>();
+    auto position = std::make_shared<rmoss_gz_base::DataSensor<rmoss_interfaces::msg::Gimbal>>();
+    auto velocity = std::make_shared<rmoss_gz_base::DataSensor<rmoss_interfaces::msg::Gimbal>>();
+    EXPECT_THROW(
+      rmoss_gz_base::GimbalController(
+        node, nullptr, nullptr, "gimbal_controller", actuator, position, velocity),
+      std::invalid_argument);
+  }
 }
 
 }  // namespace
