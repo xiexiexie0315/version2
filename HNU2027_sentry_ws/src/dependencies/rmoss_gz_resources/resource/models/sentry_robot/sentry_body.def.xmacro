@@ -1,6 +1,7 @@
 <?xml version="1.0"?>
 <sdf version="1.7">
-  <!--CAD joint origins and axes. Inertias and collisions use mesh bounding boxes and legacy component masses; replace with measured dynamics when available.-->
+  <!--CAD joint origins and axes. Chassis and folding gimbal collisions use convex CAD hulls.
+      Other collisions use bounding boxes; inertias retain legacy component masses.-->
   <xmacro_include uri="model://sentry_robot/chassis_wheel.def.xmacro" />
   <!--Preserve the existing 16.6 kg chassis assembly: PB wheel mass is 0.4 kg each;
       the remaining chassis mass and inertia exclude those four independent wheels.-->
@@ -18,11 +19,11 @@
         </material>
       </visual>
       <collision name="chassis_collision">
-        <pose>0.000000000000 0.000000000000 0.055626658723 0 0 0</pose>
+        <pose>0 0 0 0 0 0</pose>
         <geometry>
-          <box>
-            <size>0.560000002384 0.580064892769 0.169318173081</size>
-          </box>
+          <mesh>
+            <uri>model://sentry_robot/meshes/chassis_collision.stl</uri>
+          </mesh>
         </geometry>
       </collision>
       <inertial>
@@ -115,11 +116,11 @@
         <pose>0.00064 -0.096 -0.087 0 0 0</pose>
       </visual>
       <collision name="fold_carrier_collision">
-        <pose>-0.111199555204 -0.0243031206578 0.00013855035603 0 0 0</pose>
+        <pose>0.00064 -0.096 -0.087 0 0 0</pose>
         <geometry>
-          <box>
-            <size>0.0946356803179 0.115542080253 0.0700161866844</size>
-          </box>
+          <mesh>
+            <uri>model://sentry_robot/meshes/fold_carrier_collision.stl</uri>
+          </mesh>
         </geometry>
       </collision>
       <inertial>
@@ -166,11 +167,11 @@
         <pose>0.1237892913 0.03183077837 -0.08723001281 0 0 0</pose>
       </visual>
       <collision name="small_yaw_link_collision">
-        <pose>-0.000181429616986 -0.0296881524601 0.00905124185406 0 0 0</pose>
+        <pose>0.1237892913 0.03183077837 -0.08723001281 0 0 0</pose>
         <geometry>
-          <box>
-            <size>0.0668246969581 0.154526783153 0.0848508290946</size>
-          </box>
+          <mesh>
+            <uri>model://sentry_robot/meshes/small_yaw_link_collision.stl</uri>
+          </mesh>
         </geometry>
       </collision>
       <inertial>
@@ -223,11 +224,11 @@
         <pose>0.1240188462 0.1067596361 -0.128359243 0 0 0</pose>
       </visual>
       <collision name="pitch_link_collision">
-        <pose>0.00361973990608 0.0573739916045 0.0190791453178 0 0 0</pose>
+        <pose>0.1240188462 0.1067596361 -0.128359243 0 0 0</pose>
         <geometry>
-          <box>
-            <size>0.155096553266 0.272667780519 0.0725347474217</size>
-          </box>
+          <mesh>
+            <uri>model://sentry_robot/meshes/pitch_link_collision.stl</uri>
+          </mesh>
         </geometry>
       </collision>
       <inertial>
