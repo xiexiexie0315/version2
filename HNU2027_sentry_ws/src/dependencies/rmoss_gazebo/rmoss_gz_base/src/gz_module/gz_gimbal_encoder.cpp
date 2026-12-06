@@ -53,6 +53,7 @@ void IgnGimbalEncoder::gz_Joint_state_cb(const ignition::msgs::Model & msg)
     return;
   }
   rmoss_interfaces::msg::Gimbal position, velocity;
+  std::vector<bool> found(yaw_joint_names_.size(), false);
   for (int i = 0; i < msg.joint_size(); i++) {
     if (msg.joint(i).name().find("gimbal_pitch_odom_joint") != std::string::npos) {
       position.pitch += msg.joint(i).axis1().position();
@@ -67,14 +68,25 @@ void IgnGimbalEncoder::gz_Joint_state_cb(const ignition::msgs::Model & msg)
     const auto separator = full_name.rfind("::");
     const auto joint_name = separator == std::string::npos ?
       full_name : full_name.substr(separator + 2);
-    if (std::find(yaw_joint_names_.begin(), yaw_joint_names_.end(), full_name) !=
-      yaw_joint_names_.end() ||
-      std::find(yaw_joint_names_.begin(), yaw_joint_names_.end(), joint_name) !=
-      yaw_joint_names_.end())
-    {
+    for (size_t index = 0; index < yaw_joint_names_.size(); ++index) {
+      if (yaw_joint_names_[index] != full_name && yaw_joint_names_[index] != joint_name) {
+        continue;
+      }
+      // Missing or invalid encoder data must not fabricate a centered big yaw.
+      if (found[index] || !msg.joint(i).has_axis1() ||
+        !std::isfinite(msg.joint(i).axis1().position()) ||
+        !std::isfinite(msg.joint(i).axis1().velocity()))
+      {
+        return;
+      }
       position.yaw += msg.joint(i).axis1().position();
       velocity.yaw += msg.joint(i).axis1().velocity();
+      found[index] = true;
+      break;
     }
+  }
+  if (std::any_of(found.begin(), found.end(), [](bool value) {return !value;})) {
+    return;
   }
   position_sensor_->update(position, node_->get_clock()->now());
   velocity_sensor_->update(velocity, node_->get_clock()->now());

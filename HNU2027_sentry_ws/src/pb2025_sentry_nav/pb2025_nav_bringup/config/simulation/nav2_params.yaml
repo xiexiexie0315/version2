@@ -185,7 +185,7 @@ fake_vel_transform:
     input_cmd_vel_topic: "cmd_vel_nav2_result"
     output_cmd_vel_topic: "cmd_vel"
     cmd_spin_topic: "cmd_spin"
-    init_spin_speed: 3.14
+    init_spin_speed: 0.0  # Chassis rotation is managed by the lower controller.
 
 small_gicp_relocalization:
   ros__parameters:
@@ -697,13 +697,12 @@ pb2025_sentry_behavior_server:
       goal: -1.2;3.5;0.0
     tunnel_navigation:
       speed_limit: 0.3
-      fold_timeout: 10.0
+      posture_timeout: 20.0
       gate_timeout: 5.0
       behavior_tree: $(find-pkg-share pb2025_nav_bringup)/behavior_trees/navigate_to_pose_tunnel.xml
-      fold_cmd_topic: robot_base/fold_cmd
-      fold_state_topic: robot_base/fold_state
+      posture_cmd_topic: robot_base/posture_cmd
+      posture_state_topic: robot_base/posture_state
       stop_topic: cmd_vel_nav2_result
-      spin_topic: cmd_spin
       speed_limit_topic: speed_limit
       gate_cmd_topic: tunnel_gate/cmd
       global_costmap_gate: global_costmap/tunnel_gate

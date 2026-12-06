@@ -73,8 +73,8 @@ list(APPEND plugin_libs pub_gimbal_velocity)
 ament_auto_add_library(calculate_attack_pose SHARED plugins/action/calculate_attack_pose.cpp)
 list(APPEND plugin_libs calculate_attack_pose)
 
-ament_auto_add_library(pub_fold_cmd SHARED plugins/action/pub_fold_cmd.cpp)
-list(APPEND plugin_libs pub_fold_cmd)
+ament_auto_add_library(pub_posture_cmd SHARED plugins/action/pub_posture_cmd.cpp)
+list(APPEND plugin_libs pub_posture_cmd)
 
 ament_auto_add_library(pub_tunnel_gate SHARED plugins/action/pub_tunnel_gate.cpp)
 list(APPEND plugin_libs pub_tunnel_gate)

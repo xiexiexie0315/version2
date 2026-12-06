@@ -16,6 +16,7 @@
 #define RMOSS_GZ_BASE__GIMBAL_CONTROLLER_HPP_
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -24,6 +25,8 @@
 #include "rmoss_interfaces/msg/gimbal_cmd.hpp"
 #include "rmoss_interfaces/msg/fold_cmd.hpp"
 #include "rmoss_interfaces/msg/fold_state.hpp"
+#include "rmoss_interfaces/msg/posture_cmd.hpp"
+#include "rmoss_interfaces/msg/posture_state.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "rmoss_interfaces/msg/gimbal.hpp"
 #include "pid.hpp"
@@ -61,11 +64,13 @@ public:
   void set_chassis_yaw_rate(double velocity);
   void set_big_yaw_centering(bool enable);
   bool is_big_yaw_centered();
+  void set_spin_callback(std::function<void(bool)> callback);
 
 private:
   void gimbal_cb(const rmoss_interfaces::msg::GimbalCmd::SharedPtr msg);
   void gimbal_joint_cb(const sensor_msgs::msg::JointState::SharedPtr msg);
   void update();
+  void update_aiming();
   void gimbal_state_timer_cb();
   void update_big_yaw();
   bool big_yaw_feedback_fresh();
@@ -77,6 +82,15 @@ private:
   bool fold_feedback_fresh() const;
   bool fold_at_position(double position) const;
   void set_aiming_enabled(bool enable);
+  void start_fold(bool folded, uint8_t tid);
+  void initialize_posture(const std::string & controller_name);
+  void posture_cb(const rmoss_interfaces::msg::PostureCmd::SharedPtr message);
+  void update_posture();
+  void publish_posture_state();
+  void posture_fault(uint8_t error_code);
+  bool posture_feedback_ready();
+  bool big_yaw_centered();
+  void dispatch_spin_command();
 
 private:
   rclcpp::Node::SharedPtr node_;
@@ -126,15 +140,30 @@ private:
   double fold_velocity_tolerance_{0};
   double fold_feedback_timeout_{0};
   double fold_motion_timeout_{0};
+  double fold_hold_deviation_timeout_{0};
   double fold_target_position_{0};
   bool fold_enabled_{true};
   bool fold_feedback_ready_{false};
   bool fold_command_received_{false};
   bool fold_moving_{false};
+  bool fold_deviation_pending_{false};
   uint8_t fold_tid_{0};
   uint8_t fold_command_{rmoss_interfaces::msg::FoldCmd::UNFOLD};
   std::chrono::steady_clock::time_point fold_feedback_stamp_;
   std::chrono::steady_clock::time_point fold_motion_started_;
+  std::chrono::steady_clock::time_point fold_deviation_started_;
+  // Unified posture sequencing stays inside the gimbal controller.
+  bool posture_enabled_{false};
+  bool posture_command_received_{false};
+  bool spin_command_pending_{false};
+  bool requested_spin_{false};
+  double posture_center_timeout_{0};
+  double posture_transition_timeout_{0};
+  rmoss_interfaces::msg::PostureState posture_state_;
+  std::chrono::steady_clock::time_point posture_started_;
+  std::function<void(bool)> spin_callback_;
+  rclcpp::Subscription<rmoss_interfaces::msg::PostureCmd>::SharedPtr posture_cmd_sub_;
+  rclcpp::Publisher<rmoss_interfaces::msg::PostureState>::SharedPtr posture_state_pub_;
   // target data
   double target_pitch_{0};
   double target_yaw_{0};

@@ -105,6 +105,15 @@ Rmua19RobotBaseNode::Rmua19RobotBaseNode(const rclcpp::NodeOptions & options)
       big_yaw_vel_actuator_ ? gz_gimbal_encoder_->get_velocity_sensor() : nullptr,
       fold_vel_actuator_,
       gz_fold_encoder_ ? gz_fold_encoder_->get_state_sensor() : nullptr);
+    if (chassis_controller_) {
+      std::weak_ptr<rmoss_gz_base::ChassisController> chassis = chassis_controller_;
+      gimbal_controller_->set_spin_callback(
+        [chassis](bool enabled) {
+          if (auto controller = chassis.lock()) {
+            controller->set_spin_enabled(enabled);
+          }
+        });
+    }
     if (chassis_controller_ && big_yaw_vel_actuator_) {
       std::weak_ptr<rmoss_gz_base::GimbalController> gimbal = gimbal_controller_;
       chassis_controller_->set_yaw_rate_callback(

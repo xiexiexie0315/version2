@@ -437,6 +437,20 @@ TEST_F(FoldControl, FoldingDoesNotInterruptBigYawCompensation)
       }));
 }
 
+TEST_F(FoldControl, CompletedFoldCommandDoesNotRestartMotionForVelocityNoise)
+{
+  createBase(false, 0.25);
+  feedback(0.0);
+  command(FoldCmd::UNFOLD, 1);
+  // Startup can already report UNFOLDED; wait for this command's completion.
+  ASSERT_TRUE(
+    wait([this]() {return state_.tid == 1 && state_.state == FoldState::UNFOLDED;}));
+  feedback(0.0, 0.06);
+  settle(0.5);
+  expectState(FoldState::UNFOLDED);
+  expectVelocity(0.0);
+}
+
 TEST_F(FoldControl, DisabledFoldModuleDoesNotExposeFoldControl)
 {
   createBase(false, 2.0, false);

@@ -133,6 +133,14 @@ if(BUILD_TESTING)
   ament_target_dependencies(test_controller_coordination ${dependencies})
   target_link_libraries(test_controller_coordination ${PROJECT_NAME})
 
+  ament_add_gtest(test_posture_control test/test_posture_control.cpp
+    SKIP_LINKING_MAIN_LIBRARIES
+    ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=227
+    TIMEOUT 45
+  )
+  ament_target_dependencies(test_posture_control ${dependencies})
+  target_link_libraries(test_posture_control ${PROJECT_NAME})
+
   ament_add_gtest(test_pid_parameters test/test_pid_parameters.cpp
     SKIP_LINKING_MAIN_LIBRARIES
     ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=231

@@ -186,6 +186,35 @@ TEST_F(EncoderParameters, MultipleConfiguredJointsStillSumFeedback)
   expectFeedback(feedback, 0.1, 0.7, 0.0, 0.0);
 }
 
+TEST_F(EncoderParameters, MissingOrInvalidConfiguredYawDoesNotPublishZeroFeedback)
+{
+  createEncoder(
+    {rclcpp::Parameter(
+        "gimbal_encoder.yaw_joint_names", std::vector<std::string>{"big_yaw"})});
+  for (int mode = 0; mode < 3; ++mode) {
+    ignition::msgs::Model invalid;
+    if (mode == 0) {
+      addJoint(invalid, "small_yaw", 0.0, 0.0);
+    } else if (mode == 1) {
+      invalid.add_joint()->set_name("big_yaw");
+    } else {
+      addJoint(invalid, "big_yaw", std::numeric_limits<double>::quiet_NaN(), 0.0);
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+    ASSERT_TRUE(
+      waitUntil(
+        [&]() {
+          publisher_.Publish(invalid);
+          return std::chrono::steady_clock::now() >= deadline;
+        }));
+    std::lock_guard<std::mutex> lock(mutex_);
+    EXPECT_EQ(samples_, 0u);
+  }
+  ignition::msgs::Model valid;
+  addJoint(valid, "big_yaw", 0.2, 0.3);
+  expectFeedback(valid, 0.2, 0.3, 0.0, 0.0);
+}
+
 TEST_F(EncoderParameters, EmptyJointConfigurationIsRejected)
 {
   for (const auto & names :

@@ -12,42 +12,42 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_FOLD_CMD_HPP_
-#define PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_FOLD_CMD_HPP_
+#ifndef PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_POSTURE_CMD_HPP_
+#define PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_POSTURE_CMD_HPP_
 
 #include "behaviortree_ros2/bt_topic_pub_feedback_action_node.hpp"
-#include "example_interfaces/msg/float32.hpp"
 #include "geometry_msgs/msg/twist.hpp"
-#include "rmoss_interfaces/msg/fold_cmd.hpp"
-#include "rmoss_interfaces/msg/fold_state.hpp"
+#include "rmoss_interfaces/msg/posture_cmd.hpp"
+#include "rmoss_interfaces/msg/posture_state.hpp"
 
 namespace pb2025_sentry_behavior
 {
 
-class PublishFoldCmdAction : public BT::RosTopicPubFeedbackActionNode<
-                               rmoss_interfaces::msg::FoldCmd, rmoss_interfaces::msg::FoldState>
+class PublishPostureCmdAction
+: public BT::RosTopicPubFeedbackActionNode<
+    rmoss_interfaces::msg::PostureCmd, rmoss_interfaces::msg::PostureState>
 {
 public:
   using Base = BT::RosTopicPubFeedbackActionNode<
-    rmoss_interfaces::msg::FoldCmd, rmoss_interfaces::msg::FoldState>;
-  PublishFoldCmdAction(
+    rmoss_interfaces::msg::PostureCmd, rmoss_interfaces::msg::PostureState>;
+  PublishPostureCmdAction(
     const std::string & name, const BT::NodeConfig & config, const BT::RosNodeParams & params);
   static BT::PortsList providedPorts();
 
 protected:
   bool onRequestStart() override;
   BT::NodeStatus readyToPublish() override;
-  bool setMessage(rmoss_interfaces::msg::FoldCmd & message) override;
+  bool setMessage(rmoss_interfaces::msg::PostureCmd & message) override;
   BT::NodeStatus onFeedback() override;
   void onWaiting() override;
   void onInterrupted() override;
 
 private:
+  bool sampleFresh(const FeedbackSample & sample);
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr stop_pub_;
-  rclcpp::Publisher<example_interfaces::msg::Float32>::SharedPtr spin_pub_;
-  bool folded_{false};
+  uint8_t command_{rmoss_interfaces::msg::PostureCmd::NORMAL};
   uint8_t tid_{0};
 };
 
 }  // namespace pb2025_sentry_behavior
-#endif  // PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_FOLD_CMD_HPP_
+#endif  // PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_POSTURE_CMD_HPP_

@@ -10,6 +10,8 @@ uint8 ERROR_NONE = 0
 uint8 FEEDBACK_TIMEOUT = 1
 uint8 MOTION_TIMEOUT = 2
 uint8 POWER_DISABLED = 3
+uint8 POSTURE_DEVIATION = 4
+uint8 POSTURE_FAULT = 5
 
 # Measurement time; publication does not refresh this stamp.
 builtin_interfaces/Time stamp

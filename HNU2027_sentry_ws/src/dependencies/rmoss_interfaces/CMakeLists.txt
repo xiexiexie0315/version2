@@ -29,6 +29,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/ChassisCmd.msg"
   "msg/FoldCmd.msg"
   "msg/FoldState.msg"
+  "msg/PostureCmd.msg"
+  "msg/PostureState.msg"
   "srv/SetColor.srv"
   "srv/SetMode.srv"
   "srv/GetMode.srv"

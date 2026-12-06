@@ -44,6 +44,10 @@ GimbalController::GimbalController(
   {
     throw std::invalid_argument("Gimbal and fold actuators require their matching sensors");
   }
+  posture_enabled_ = node_->declare_parameter<bool>(controller_name + ".posture.enabled", false);
+  if (posture_enabled_ && (!fold_vel_actuator_ || !big_yaw_actuator_)) {
+    throw std::invalid_argument("Unified posture control requires folding and big yaw");
+  }
   // parameter
   declare_pid_parameter(node_, controller_name + ".pitch_pid");
   declare_pid_parameter(node_, controller_name + ".yaw_pid");
@@ -134,6 +138,9 @@ GimbalController::GimbalController(
   if (fold_vel_actuator_) {
     initialize_fold(controller_name + ".fold");
   }
+  if (posture_enabled_) {
+    initialize_posture(controller_name + ".posture");
+  }
   if (gimbal_vel_actuator_) {
     // ros pub and sub
     using namespace std::placeholders;
@@ -161,9 +168,19 @@ GimbalController::GimbalController(
 
 void GimbalController::update()
 {
-  std::lock_guard<std::mutex> lock(mutex_);
-  update_fold();
-  update_big_yaw();
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    update_fold();
+    update_posture();
+    update_big_yaw();
+    update_aiming();
+  }
+  // Do not hold the gimbal mutex while calling back into the chassis controller.
+  dispatch_spin_command();
+}
+
+void GimbalController::update_aiming()
+{
   if (!gimbal_vel_actuator_) {
     return;
   }
@@ -257,6 +274,11 @@ void GimbalController::set_big_yaw_centering(bool enable)
 bool GimbalController::is_big_yaw_centered()
 {
   std::lock_guard<std::mutex> lock(mutex_);
+  return big_yaw_centered();
+}
+
+bool GimbalController::big_yaw_centered()
+{
   return big_yaw_actuator_ && big_yaw_enabled_ && big_yaw_centering_ &&
          big_yaw_feedback_fresh() &&
          std::abs(big_yaw_position_) <= big_yaw_position_tolerance_ &&
@@ -281,6 +303,7 @@ void GimbalController::gimbal_state_timer_cb()
 {
   std::lock_guard<std::mutex> lock(mutex_);
   publish_fold_state();
+  publish_posture_state();
   if (!rmoss_gimbal_state_pub_ || !feedback_ready_) {
     return;
   }
@@ -422,10 +445,11 @@ void GimbalController::initialize_fold(const std::string & controller_name)
   fold_velocity_tolerance_ = parameter("velocity_tolerance", 0.05);
   fold_feedback_timeout_ = parameter("feedback_timeout", 0.3);
   fold_motion_timeout_ = parameter("motion_timeout", 8.0);
+  fold_hold_deviation_timeout_ = parameter("hold_deviation_timeout", 0.3);
   for (const double value :
     {unfolded_position_, folded_position_, fold_lower_limit_, fold_upper_limit_, fold_max_velocity_,
       fold_position_tolerance_, fold_velocity_tolerance_, fold_feedback_timeout_,
-      fold_motion_timeout_})
+      fold_motion_timeout_, fold_hold_deviation_timeout_})
   {
     if (!std::isfinite(value)) {
       throw std::invalid_argument(controller_name + " parameters must be finite");
@@ -436,6 +460,7 @@ void GimbalController::initialize_fold(const std::string & controller_name)
     folded_position_ < fold_lower_limit_ || folded_position_ > fold_upper_limit_ ||
     fold_max_velocity_ <= 0 || fold_position_tolerance_ <= 0 || fold_velocity_tolerance_ <= 0 ||
     fold_feedback_timeout_ <= 0 || fold_motion_timeout_ <= 0 ||
+    fold_hold_deviation_timeout_ <= 0 ||
     std::abs(folded_position_ - unfolded_position_) <= 2 * fold_position_tolerance_)
   {
     throw std::invalid_argument(controller_name + " positions, limits or timeouts are invalid");
@@ -474,9 +499,12 @@ void GimbalController::initialize_fold(const std::string & controller_name)
       fold_feedback_stamp_ = std::chrono::steady_clock::now();
       fold_feedback_ready_ = true;
     });
-  fold_cmd_sub_ = node_->create_subscription<rmoss_interfaces::msg::FoldCmd>(
-    "robot_base/fold_cmd", 10,
-    std::bind(&GimbalController::fold_cb, this, std::placeholders::_1));
+  if (!posture_enabled_) {
+    // Standalone fold control remains available for models without unified posture control.
+    fold_cmd_sub_ = node_->create_subscription<rmoss_interfaces::msg::FoldCmd>(
+      "robot_base/fold_cmd", 10,
+      std::bind(&GimbalController::fold_cb, this, std::placeholders::_1));
+  }
   fold_state_pub_ = node_->create_publisher<rmoss_interfaces::msg::FoldState>(
     "robot_base/fold_state", rclcpp::QoS(1).transient_local());
   set_aiming_enabled(false);
@@ -499,6 +527,7 @@ void GimbalController::fold_fault(uint8_t error_code)
   fold_state_.state = fold_state_.FAULT;
   fold_state_.error_code = error_code;
   fold_moving_ = false;
+  fold_deviation_pending_ = false;
   fold_pid_.Reset();
   fold_vel_actuator_->set(0.0);
 }
@@ -535,15 +564,22 @@ void GimbalController::fold_cb(const rmoss_interfaces::msg::FoldCmd::SharedPtr m
   if (fold_command_received_ && fold_command_ == message->command && fold_tid_ == message->tid) {
     return;
   }
-  fold_tid_ = message->tid;
-  fold_state_.tid = fold_tid_;
-  fold_command_ = message->command;
+  start_fold(message->command == message->FOLD, message->tid);
+}
+
+void GimbalController::start_fold(bool folded, uint8_t tid)
+{
+  fold_tid_ = tid;
+  fold_state_.tid = tid;
+  fold_command_ = folded ? rmoss_interfaces::msg::FoldCmd::FOLD :
+    rmoss_interfaces::msg::FoldCmd::UNFOLD;
   fold_command_received_ = true;
-  fold_target_position_ = fold_command_ == message->FOLD ? folded_position_ : unfolded_position_;
+  fold_target_position_ = folded ? folded_position_ : unfolded_position_;
   fold_state_.error_code = fold_state_.ERROR_NONE;
-  fold_state_.state = fold_command_ == message->FOLD ? fold_state_.FOLDING : fold_state_.UNFOLDING;
+  fold_state_.state = folded ? fold_state_.FOLDING : fold_state_.UNFOLDING;
   fold_motion_started_ = std::chrono::steady_clock::now();
   fold_moving_ = true;
+  fold_deviation_pending_ = false;
   fold_pid_.Reset();
   set_aiming_enabled(false);
 }
@@ -561,29 +597,41 @@ void GimbalController::update_fold()
     set_aiming_enabled(false);
     return;
   }
-  if (fold_command_received_) {
+  if (fold_command_received_ && fold_moving_) {
+    const double motion_elapsed = std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - fold_motion_started_).count();
+    // Motion completion still requires both position and velocity to settle.
     if (fold_at_position(fold_target_position_)) {
       fold_state_.state = fold_command_ == rmoss_interfaces::msg::FoldCmd::FOLD ?
         fold_state_.FOLDED : fold_state_.UNFOLDED;
       fold_moving_ = false;
-    } else {
-      fold_state_.state = fold_command_ == rmoss_interfaces::msg::FoldCmd::FOLD ?
-        fold_state_.FOLDING : fold_state_.UNFOLDING;
-      if (!fold_moving_) {
-        fold_motion_started_ = std::chrono::steady_clock::now();
-        fold_moving_ = true;
-      }
-      if (std::chrono::duration<double>(
-          std::chrono::steady_clock::now() - fold_motion_started_).count() > fold_motion_timeout_)
-      {
-        fold_fault(fold_state_.MOTION_TIMEOUT);
-      }
+      fold_deviation_pending_ = false;
+    } else if (motion_elapsed > fold_motion_timeout_) {
+      fold_fault(fold_state_.MOTION_TIMEOUT);
+    }
+  } else if (fold_command_received_) {
+    // Hold the target with PID; a velocity transient is not a new motion request.
+    const bool position_valid =
+      std::abs(fold_state_.position - fold_target_position_) <= fold_position_tolerance_;
+    const double deviation_elapsed = fold_deviation_pending_ ?
+      std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - fold_deviation_started_).count() : 0.0;
+    if (position_valid) {
+      fold_deviation_pending_ = false;
+    } else if (!fold_deviation_pending_) {
+      fold_deviation_started_ = std::chrono::steady_clock::now();
+      fold_deviation_pending_ = true;
+    } else if (deviation_elapsed >= fold_hold_deviation_timeout_) {
+      fold_fault(fold_state_.POSTURE_DEVIATION);
     }
   } else {
     fold_state_.state = fold_at_position(unfolded_position_) ? fold_state_.UNFOLDED :
       (fold_at_position(folded_position_) ? fold_state_.FOLDED : fold_state_.UNKNOWN);
   }
-  set_aiming_enabled(fold_state_.state == fold_state_.UNFOLDED);
+  set_aiming_enabled(
+    fold_state_.state == fold_state_.UNFOLDED &&
+    (!posture_enabled_ || !posture_command_received_ ||
+    posture_state_.state == posture_state_.NORMAL_READY));
   if (fold_state_.state == fold_state_.FAULT) {
     return;
   }
@@ -602,6 +650,207 @@ void GimbalController::publish_fold_state()
 {
   if (fold_state_pub_) {
     fold_state_pub_->publish(fold_state_);
+  }
+}
+
+void GimbalController::initialize_posture(const std::string & controller_name)
+{
+  posture_center_timeout_ = node_->declare_parameter<double>(
+    controller_name + ".center_timeout", 5.0);
+  posture_transition_timeout_ = node_->declare_parameter<double>(
+    controller_name + ".transition_timeout", 15.0);
+  if (!std::isfinite(posture_center_timeout_) || posture_center_timeout_ <= 0.0 ||
+    !std::isfinite(posture_transition_timeout_) ||
+    posture_transition_timeout_ <= posture_center_timeout_)
+  {
+    throw std::invalid_argument("Posture timeouts must be positive and transition > center");
+  }
+  posture_cmd_sub_ = node_->create_subscription<rmoss_interfaces::msg::PostureCmd>(
+    "robot_base/posture_cmd", 10,
+    std::bind(&GimbalController::posture_cb, this, std::placeholders::_1));
+  posture_state_pub_ = node_->create_publisher<rmoss_interfaces::msg::PostureState>(
+    "robot_base/posture_state", rclcpp::QoS(1).transient_local());
+}
+
+void GimbalController::set_spin_callback(std::function<void(bool)> callback)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  spin_callback_ = callback;
+}
+
+void GimbalController::dispatch_spin_command()
+{
+  std::function<void(bool)> callback;
+  bool enabled = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!spin_command_pending_ || !spin_callback_) {
+      return;
+    }
+    callback = spin_callback_;
+    enabled = requested_spin_;
+    spin_command_pending_ = false;
+  }
+  callback(enabled);
+}
+
+bool GimbalController::posture_feedback_ready()
+{
+  return fold_enabled_ && big_yaw_enabled_ && fold_feedback_fresh() &&
+         big_yaw_feedback_fresh() && static_cast<bool>(spin_callback_);
+}
+
+void GimbalController::posture_fault(uint8_t error_code)
+{
+  posture_state_.state = posture_state_.FAULT;
+  posture_state_.error_code = error_code;
+  requested_spin_ = false;
+  spin_command_pending_ = true;
+  big_yaw_centering_ = true;
+  big_yaw_pid_.Reset();
+  set_aiming_enabled(false);
+  uint8_t fold_error = fold_state_.POSTURE_FAULT;
+  if (error_code == posture_state_.POWER_DISABLED) {
+    fold_error = fold_state_.POWER_DISABLED;
+  } else if (error_code == posture_state_.FOLD_TIMEOUT) {
+    fold_error = fold_state_.MOTION_TIMEOUT;
+  } else if (error_code == posture_state_.FEEDBACK_TIMEOUT) {
+    fold_error = fold_state_.FEEDBACK_TIMEOUT;
+  } else if (error_code == posture_state_.POSTURE_DEVIATION) {
+    fold_error = fold_state_.POSTURE_DEVIATION;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  const double fold_age = fold_feedback_ready_ ?
+    std::chrono::duration<double>(now - fold_feedback_stamp_).count() : -1.0;
+  const double yaw_age = big_yaw_position_ready_ && big_yaw_velocity_ready_ ?
+    std::max(
+    std::chrono::duration<double>(now - big_yaw_position_stamp_).count(),
+    std::chrono::duration<double>(now - big_yaw_velocity_stamp_).count()) : -1.0;
+  RCLCPP_ERROR(
+    node_->get_logger(),
+    "Posture fault: tid=%u command=%u error=%u fold_position=%.6f target=%.6f "
+    "fold_velocity=%.6f fold_feedback_age=%.3f big_yaw_feedback_age=%.3f",
+    posture_state_.tid, posture_state_.command, error_code, fold_state_.position,
+    fold_target_position_, fold_state_.velocity, fold_age, yaw_age);
+  fold_fault(fold_error);
+}
+
+void GimbalController::posture_cb(
+  const rmoss_interfaces::msg::PostureCmd::SharedPtr message)
+{
+  if (message->command != message->NORMAL && message->command != message->TUNNEL) {
+    RCLCPP_WARN(node_->get_logger(), "Unsupported posture command: %u", message->command);
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (posture_command_received_ && posture_state_.tid == message->tid &&
+      posture_state_.command == message->command)
+    {
+      return;
+    }
+    posture_command_received_ = true;
+    posture_state_.tid = message->tid;
+    posture_state_.command = message->command;
+    posture_state_.error_code = posture_state_.ERROR_NONE;
+    posture_started_ = std::chrono::steady_clock::now();
+    requested_spin_ = false;
+    spin_command_pending_ = true;
+    big_yaw_centering_ = true;
+    big_yaw_pid_.Reset();
+    set_aiming_enabled(false);
+    if (!spin_callback_) {
+      posture_fault(posture_state_.NOT_CONFIGURED);
+    } else if (!fold_enabled_ || !big_yaw_enabled_) {
+      posture_fault(posture_state_.POWER_DISABLED);
+    } else if (!posture_feedback_ready()) {
+      posture_fault(posture_state_.FEEDBACK_TIMEOUT);
+    } else if (message->command == message->TUNNEL) {
+      // Hold the measured fold angle until big yaw has actually centered.
+      fold_target_position_ = fold_state_.position;
+      fold_command_received_ = false;
+      fold_moving_ = false;
+      fold_deviation_pending_ = false;
+      fold_state_.state = fold_state_.UNKNOWN;
+      fold_state_.error_code = fold_state_.ERROR_NONE;
+      fold_pid_.Reset();
+      posture_state_.state = posture_state_.CENTERING;
+    } else {
+      start_fold(false, message->tid);
+      posture_state_.state = posture_state_.UNFOLDING;
+    }
+  }
+  dispatch_spin_command();
+}
+
+void GimbalController::update_posture()
+{
+  if (!posture_enabled_ || !posture_command_received_) {
+    return;
+  }
+  if (posture_state_.state == posture_state_.FAULT) {
+    set_aiming_enabled(false);
+    return;
+  }
+  if (!fold_enabled_ || !big_yaw_enabled_) {
+    posture_fault(posture_state_.POWER_DISABLED);
+    return;
+  }
+  if (!posture_feedback_ready()) {
+    posture_fault(posture_state_.FEEDBACK_TIMEOUT);
+    return;
+  }
+  if (fold_state_.state == fold_state_.FAULT) {
+    if (fold_state_.error_code == fold_state_.MOTION_TIMEOUT) {
+      posture_fault(posture_state_.FOLD_TIMEOUT);
+    } else if (fold_state_.error_code == fold_state_.POSTURE_DEVIATION) {
+      posture_fault(posture_state_.POSTURE_DEVIATION);
+    } else if (fold_state_.error_code == fold_state_.POWER_DISABLED) {
+      posture_fault(posture_state_.POWER_DISABLED);
+    } else {
+      posture_fault(posture_state_.FEEDBACK_TIMEOUT);
+    }
+    return;
+  }
+  const double elapsed = std::chrono::duration<double>(
+    std::chrono::steady_clock::now() - posture_started_).count();
+  const bool ready = posture_state_.state == posture_state_.TUNNEL_READY ||
+    posture_state_.state == posture_state_.NORMAL_READY;
+  if (!ready && elapsed > posture_transition_timeout_) {
+    posture_fault(posture_state_.TRANSITION_TIMEOUT);
+    return;
+  }
+  if (posture_state_.state == posture_state_.CENTERING) {
+    if (big_yaw_centered()) {
+      start_fold(true, posture_state_.tid);
+      posture_state_.state = posture_state_.FOLDING;
+    } else if (elapsed > posture_center_timeout_) {
+      posture_fault(posture_state_.CENTER_TIMEOUT);
+    }
+  } else if (posture_state_.state == posture_state_.FOLDING) {
+    if (fold_state_.state == fold_state_.FOLDED &&
+      fold_at_position(folded_position_) && big_yaw_centered())
+    {
+      posture_state_.state = posture_state_.TUNNEL_READY;
+    }
+  } else if (posture_state_.state == posture_state_.UNFOLDING) {
+    if (fold_state_.state == fold_state_.UNFOLDED && fold_at_position(unfolded_position_)) {
+      posture_state_.state = posture_state_.NORMAL_READY;
+      big_yaw_centering_ = false;
+      big_yaw_pid_.Reset();
+      set_aiming_enabled(true);
+      requested_spin_ = true;
+      spin_command_pending_ = true;
+    }
+  }
+}
+
+void GimbalController::publish_posture_state()
+{
+  if (posture_state_pub_) {
+    posture_state_.stamp = node_->now();
+    posture_state_.feedback_ready = posture_feedback_ready();
+    posture_state_pub_->publish(posture_state_);
   }
 }
 

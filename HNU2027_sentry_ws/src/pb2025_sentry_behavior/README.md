@@ -184,19 +184,21 @@ enemy_tunnel，goal 为最终目标。测试客户端 repeat=false，执行完�
 只启动服务器等待外部决策下发任务时，设置 start_default_client:=false。
 行为包独立启动的默认参数仍供原有任务使用；2027 仿真任务需传入统一导航参数。
 
-新增 PublishFoldCmd、PublishTunnelGate、PublishSpeedLimit 三个动作插件。
-折叠动作请求已有 robot_base/fold_cmd，等待对应 tid 的新鲜 fold_state；
-关节反馈和闭环控制由 rmoss_gz_base 完成。折叠等待期间发布停车和关闭小陀螺命令。
+使用 PublishPostureCmd、PublishTunnelGate、PublishSpeedLimit 三个动作插件。
+姿态动作向 robot_base/posture_cmd 发布 NORMAL 或 TUNNEL 请求，
+等待对应 tid、command 的新鲜 posture_state 完成反馈。
+等待期间只持续发布零平移速度；小陀螺开关、大 yaw 归中和折叠由仿真云台控制器执行。
 开关动作调用已有全局、局部洞道服务，等待各自 applied_revision 生效；
 开放请求未完成时尝试关闭两侧地图中的同一洞道，再返回失败。
 限速发布到 Nav2 speed_limit，只有显式发送 0 才解除，取消时不会自动解除。
 
-主流程：关闭两条洞道 → 到入口等待点 → 停车 → 折叠 → 限速 → 开洞
-→ 单点导航到出口外展开点 → 停车关洞 → 展开 → 解除限速 → 导航到最终目标。
+主流程：关闭两条洞道 → 到入口等待点 → 请求过洞姿态并保持零平移 → 限速 → 开洞
+→ 单点导航到出口外展开点 → 停车关洞 → 请求普通姿态并保持零平移
+→ 解除限速 → 导航到最终目标。
 穿越被导航服务器中止时，只尝试一次单点导航返回入口；返回成功后关洞、展开、
 解除限速，再用原导航绕行。返回失败、机构故障或地图状态不确定时停车并报告失败。
 任务取消或导航被取消均不启动退回或绕行，不自动展开。
-机构已接收的折叠/展开状态由仿真底座继续执行，本接口没有中途保持指令。
+机构已接收的姿态请求由仿真底座继续执行；取消不会发送普通姿态或中途保持指令。
 
 过洞 Nav2 树复用原规划、重规划、跟踪和清图恢复，去掉独立 BackUp，
 避免其独立速度绕过控制器限速；IsPathInRegion 阻止规划器在穿越阶段绕出洞道范围。
@@ -211,9 +213,9 @@ enemy_tunnel，goal 为最终目标。测试客户端 repeat=false，执行完�
 
 ### 过洞动作的发布与反馈父类
 
-`PublishFoldCmd` 和 `PublishTunnelGate` 共用 `RosTopicPubFeedbackActionNode`。
+`PublishPostureCmd` 和 `PublishTunnelGate` 共用 `RosTopicPubFeedbackActionNode`。
 父类管理发布、反馈缓存和超时，两个子类分别判断机构状态和两张地图的生效状态。
-折叠命令继续使用 `robot_base/fold_cmd`，反馈使用 `robot_base/fold_state`。
+姿态命令使用 `robot_base/posture_cmd`，反馈使用 `robot_base/posture_state`。
 洞道命令使用 `tunnel_gate/cmd`，全局和局部图层订阅同一命令；只有两者反馈的
 `request_id`、`applied_request_id` 都匹配本次命令且地图已生效，动作才成功。
 接口由顶层 `nav2_params.yaml` 下发，不使用单独的过洞参数文件。

@@ -65,6 +65,10 @@
       lower_controller_spin_control: true
       spin_speed: 3.14
     gimbal_controller:
+      posture:
+        enabled: true
+        center_timeout: 5.0
+        transition_timeout: 15.0
       big_yaw_compensation: true
       big_yaw:
         max_velocity: 10.0
@@ -91,6 +95,8 @@
         velocity_tolerance: 0.05
         feedback_timeout: 0.3
         motion_timeout: 8.0
+        # Holding checks position only, allowing short mechanical transients.
+        hold_deviation_timeout: 0.3
         pid:
           p: 5.0
           i: 0.0

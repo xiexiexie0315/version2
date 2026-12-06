@@ -88,8 +88,8 @@
         <Decorator ID="TickAfterTimeout">
             <input_port name="timeout" type="float">time in s to wait before ticking child again</input_port>
         </Decorator>
-        <Action ID="PublishFoldCmd">
-      <input_port name="folded" type="bool" />
+        <Action ID="PublishPostureCmd">
+      <input_port name="posture" type="std::string" />
       <input_port name="timeout" type="double" />
     </Action>
         <Action ID="PublishTunnelGate">

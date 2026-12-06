@@ -34,7 +34,7 @@ from btcpp_ros2_interfaces.msg import NodeStatus
 from nav2_msgs.action import NavigateToPose
 from nav2_msgs.msg import SpeedLimit
 from pb_rm_interfaces.msg import TunnelGateCmd, TunnelGateState
-from rmoss_interfaces.msg import FoldCmd, FoldState
+from rmoss_interfaces.msg import PostureCmd, PostureState
 from geometry_msgs.msg import Twist
 from action_msgs.srv import CancelGoal
 import yaml
@@ -44,6 +44,10 @@ import yaml
     "case",
     [
         "success",
+        "posture_delayed",
+        "posture_wrong_command",
+        "posture_not_ready",
+        "posture_fault_no_feedback",
         "bypass",
         "cross_abort",
         "return_abort",
@@ -73,31 +77,43 @@ def test_workflow(case):
     events = []
     navigation = []
     limits = []
-    posture = [FoldState.UNFOLDED, 0]
+    posture = [PostureState.NORMAL_READY, 0, PostureCmd.NORMAL]
+    posture_target = [PostureState.NORMAL_READY]
+    posture_ready_at = [0.0]
     gates = {}
     callbacks = []
     lock = threading.Lock()
     qos = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-    fold_pub = node.create_publisher(FoldState, "robot_base/fold_state", qos)
+    fold_pub = node.create_publisher(PostureState, "robot_base/posture_state", qos)
 
     def fold_command(message):
-        events.append(("fold", message.command))
+        events.append(("posture", message.command))
         state = (
-            FoldState.FOLDED if message.command == FoldCmd.FOLD else FoldState.UNFOLDED
+            PostureState.TUNNEL_READY if message.command == PostureCmd.TUNNEL else PostureState.NORMAL_READY
         )
-        if (case == "fold_fault" and message.command == FoldCmd.FOLD) or (
-            case == "unfold_fault" and message.command == FoldCmd.UNFOLD
+        if (case == "fold_fault" and message.command == PostureCmd.TUNNEL) or (
+            case == "unfold_fault" and message.command == PostureCmd.NORMAL
         ):
-            state = FoldState.FAULT
+            state = PostureState.FAULT
+        if case == "posture_fault_no_feedback":
+            state = PostureState.FAULT
+        if case == "posture_delayed":
+            posture_target[0] = state
+            posture_ready_at[0] = time.monotonic() + 0.2
+            state = (
+                PostureState.CENTERING if message.command == PostureCmd.TUNNEL
+                else PostureState.UNFOLDING
+            )
         if case == "cancel_fold":
-            state = FoldState.FOLDING
+            state = PostureState.FOLDING
         posture[:] = [
             state,
             (message.tid - 1) % 256 if case == "fold_stale_feedback" else message.tid,
+            message.command,
         ]
 
     callbacks.append(
-        node.create_subscription(FoldCmd, "robot_base/fold_cmd", fold_command, 10)
+        node.create_subscription(PostureCmd, "robot_base/posture_cmd", fold_command, 10)
     )
     callbacks.append(
         node.create_subscription(
@@ -138,12 +154,22 @@ def test_workflow(case):
             )
 
     def publish():
-        state = FoldState()
-        state.state, state.tid = posture
-        state.position = 1.57079633 if state.state == FoldState.FOLDED else 0.0
-        state.velocity = 0.0
+        if case == "posture_delayed" and posture_ready_at[0]:
+            if time.monotonic() >= posture_ready_at[0]:
+                posture[0] = posture_target[0]
+                posture_ready_at[0] = 0.0
+                events.append(("posture_ready", posture[2]))
+        state = PostureState()
+        state.state, state.tid, state.command = posture
+        state.feedback_ready = not (
+            state.tid and case in ("posture_not_ready", "posture_fault_no_feedback")
+        )
+        if state.tid and case == "posture_wrong_command":
+            state.command = (
+                PostureCmd.NORMAL if state.command == PostureCmd.TUNNEL else PostureCmd.TUNNEL
+            )
         state.error_code = (
-            state.MOTION_TIMEOUT if state.state == state.FAULT else state.ERROR_NONE
+            state.FOLD_TIMEOUT if state.state == state.FAULT else state.ERROR_NONE
         )
         state.stamp = node.get_clock().now().to_msg()
         if case == "fold_stale_stamp" and state.tid:
@@ -235,7 +261,7 @@ def test_workflow(case):
     params["tick_frequency"] = 50
     params["groot2_port"] = 1787
     params["navigation_task"]["use_tunnel"] = case != "bypass"
-    params["tunnel_navigation"]["fold_timeout"] = 1.0
+    params["tunnel_navigation"]["posture_timeout"] = 1.0
     params["tunnel_navigation"]["gate_timeout"] = 0.8
     if case != "launch":
         params["tunnel_navigation"]["behavior_tree"] = str(
@@ -307,14 +333,14 @@ def test_workflow(case):
                 if case == "cancel":
                     wait(lambda: len(navigation) == 2)
                 elif case == "cancel_fold":
-                    wait(lambda: any(e[0] == "fold" for e in events))
+                    wait(lambda: any(e[0] == "posture" for e in events))
                 else:
                     wait(lambda: any(e[0] == "gate" and e[3] for e in events))
                 cancellation = handle.cancel_goal_async()
                 wait(cancellation.done)
             wait(result.done)
             actual = result.result()
-            good = case in ("success", "bypass", "cross_abort", "launch")
+            good = case in ("success", "posture_delayed", "bypass", "cross_abort", "launch")
             if case in ("cancel", "cancel_fold", "cancel_gate"):
                 assert actual.status == 5
             if case not in ("cancel", "cancel_fold", "cancel_gate"):
@@ -322,13 +348,13 @@ def test_workflow(case):
                     NodeStatus.SUCCESS if good else NodeStatus.FAILURE
                 ), (actual, events, (path / "server.log").read_text())
             assert stops, "No parking command"
-            commands = [e[1] for e in events if e[0] == "fold"]
+            commands = [e[1] for e in events if e[0] == "posture"]
             if case == "gate_missing_subscriber":
                 assert commands == [] and navigation == [] and limits == []
             elif case == "cancel_fold":
-                assert commands == [FoldCmd.FOLD] and len(navigation) == 1 and limits == []
+                assert commands == [PostureCmd.TUNNEL] and len(navigation) == 1 and limits == []
             elif case == "cancel_gate":
-                assert commands == [FoldCmd.FOLD] and len(navigation) == 1
+                assert commands == [PostureCmd.TUNNEL] and len(navigation) == 1
                 assert limits == [0.3] or (len(limits) == 1 and abs(limits[0] - 0.3) < 1e-6)
                 wait(lambda: all(not value[0] for value in gates.values()))
             elif case == "bypass":
@@ -336,25 +362,27 @@ def test_workflow(case):
                 assert limits == []
             elif case == "entry_abort":
                 assert commands == [] and len(navigation) == 1
-            elif case in ("fold_fault", "fold_stale_feedback", "fold_stale_stamp"):
-                assert commands == [FoldCmd.FOLD] and len(navigation) == 1
+            elif case in ("fold_fault", "fold_stale_feedback", "fold_stale_stamp",
+                          "posture_wrong_command", "posture_not_ready",
+                          "posture_fault_no_feedback"):
+                assert commands == [PostureCmd.TUNNEL] and len(navigation) == 1
                 assert not any(e[0] == "gate" and e[3] for e in events)
             elif case in ("gate_not_applied", "gate_stale_revision", "gate_stale_request",
                           "gate_rejected", "gate_missing_feedback"):
-                assert commands == [FoldCmd.FOLD] and len(navigation) == 1
+                assert commands == [PostureCmd.TUNNEL] and len(navigation) == 1
                 assert all(not value[0] for value in gates.values())
             else:
                 assert limits and abs(limits[0] - 0.3) < 1e-6
                 if good:
-                    assert commands == [FoldCmd.FOLD, FoldCmd.UNFOLD]
+                    assert commands == [PostureCmd.TUNNEL, PostureCmd.NORMAL]
                     assert limits[-1] == 0.0
                     assert all(not value[0] for value in gates.values())
                     assert len(navigation) == (4 if case == "cross_abort" else 3)
                 elif case in ("return_abort", "cancel", "nav_canceled"):
-                    assert commands == [FoldCmd.FOLD] and limits[-1] == 0.3
+                    assert commands == [PostureCmd.TUNNEL] and limits[-1] == 0.3
                 elif case == "unfold_fault":
                     assert (
-                        commands == [FoldCmd.FOLD, FoldCmd.UNFOLD] and limits[-1] == 0.3
+                        commands == [PostureCmd.TUNNEL, PostureCmd.NORMAL] and limits[-1] == 0.3
                     )
                 if case in ("cross_abort", "return_abort"):
                     assert abs(navigation[2].pose.pose.position.x + 3.25) < 1e-6
@@ -364,6 +392,14 @@ def test_workflow(case):
                     )
                 if good:
                     assert navigation[-1].behavior_tree == ""
+            if case == "posture_delayed":
+                ready_index = events.index(("posture_ready", PostureCmd.TUNNEL))
+                cross_index = events.index(("nav", 1))
+                assert ready_index < cross_index
+                assert all(
+                    ready_index < index for index, event in enumerate(events)
+                    if event[0] == "gate" and event[3]
+                )
             print(
                 json.dumps({"case": case, "events": events, "limits": limits}),
                 flush=True,
