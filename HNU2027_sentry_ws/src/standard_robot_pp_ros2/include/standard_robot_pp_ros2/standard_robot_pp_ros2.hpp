@@ -22,10 +22,10 @@
 #include <unordered_map>
 #include <vector>
 
-#include "auto_aim_interfaces/msg/target.hpp"
 #include "example_interfaces/msg/float64.hpp"
-#include "example_interfaces/msg/u_int8.hpp"
 #include "geometry_msgs/msg/twist.hpp"
+#include "pb_rm_interfaces/msg/auto_aim_cmd.hpp"
+#include "pb_rm_interfaces/msg/auto_aim_data.hpp"
 #include "pb_rm_interfaces/msg/buff.hpp"
 #include "pb_rm_interfaces/msg/event_data.hpp"
 #include "pb_rm_interfaces/msg/game_robot_hp.hpp"
@@ -37,7 +37,6 @@
 #include "rclcpp/rclcpp.hpp"
 #include "rmoss_interfaces/msg/posture_cmd.hpp"
 #include "rmoss_interfaces/msg/posture_state.hpp"
-#include "sensor_msgs/msg/imu.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "serial_driver/serial_driver.hpp"
 #include "standard_robot_pp_ros2/packet_typedef.hpp"
@@ -67,7 +66,7 @@ private:
   std::thread serial_port_protect_thread_;
 
   // Publish
-  rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
+  rclcpp::Publisher<pb_rm_interfaces::msg::AutoAimData>::SharedPtr auto_aim_pub_;
   rclcpp::Publisher<pb_rm_interfaces::msg::RobotStateInfo>::SharedPtr robot_state_info_pub_;
   rclcpp::Publisher<pb_rm_interfaces::msg::EventData>::SharedPtr event_data_pub_;
   rclcpp::Publisher<pb_rm_interfaces::msg::GameRobotHP>::SharedPtr all_robot_hp_pub_;
@@ -85,10 +84,8 @@ private:
 
   // Subscribe
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_sub_;
-  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr cmd_gimbal_joint_sub_;
-  rclcpp::Subscription<example_interfaces::msg::UInt8>::SharedPtr cmd_shoot_sub_;
+  rclcpp::Subscription<pb_rm_interfaces::msg::AutoAimCmd>::SharedPtr auto_aim_cmd_sub_;
   std::mutex robot_command_mutex_;
-  rclcpp::Subscription<auto_aim_interfaces::msg::Target>::SharedPtr cmd_tracking_sub_;
 
   rclcpp::Subscription<rmoss_interfaces::msg::PostureCmd>::SharedPtr posture_cmd_sub_;
 
@@ -96,7 +93,11 @@ private:
   std::unordered_map<std::string, rclcpp::Publisher<example_interfaces::msg::Float64>::SharedPtr>
     debug_pub_map_;
 
-  SendRobotCmdData send_robot_cmd_data_{};
+  SendNavigationCmdData send_navigation_cmd_data_{};
+  SendAutoAimCmdData send_auto_aim_cmd_data_{};
+  SendPostureCmdData send_posture_cmd_data_{};
+  bool auto_aim_cmd_updated_{false};
+  bool posture_cmd_updated_{false};
   double cmd_vel_timeout_{0.3};
   std::chrono::steady_clock::time_point last_cmd_vel_time_{};
 
@@ -109,7 +110,9 @@ private:
   void serialPortProtect();
 
   void publishDebugData(ReceiveDebugData & data);
-  void publishImuData(ReceiveImuData & data);
+  void publishAutoAimData(ReceiveAutoAimData & data);
+  void publishPostureState(ReceivePostureState & data);
+  void publishPidDebugData(ReceivePidDebugData & data);
   void publishRobotInfo(ReceiveRobotInfoData & data);
   void publishEventData(ReceiveEventData & data);
   void publishAllRobotHp(ReceiveAllRobotHpData & data);
@@ -123,9 +126,7 @@ private:
 
   void cmdPostureCallback(const rmoss_interfaces::msg::PostureCmd::SharedPtr msg);
   void cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg);
-  void cmdGimbalJointCallback(const sensor_msgs::msg::JointState::SharedPtr msg);
-  void cmdShootCallback(const example_interfaces::msg::UInt8::SharedPtr msg);
-  void visionTargetCallback(const auto_aim_interfaces::msg::Target::SharedPtr msg);
+  void cmdAutoAimCallback(const pb_rm_interfaces::msg::AutoAimCmd::SharedPtr msg);
 
   void setParam(const rclcpp::Parameter & param);
   bool getDetectColor(uint8_t robot_id, uint8_t & color);
@@ -142,7 +143,6 @@ private:
   uint8_t previous_game_progress_ = 0;
 
   float last_hp_;
-  float last_gimbal_pitch_odom_joint_, last_gimbal_yaw_odom_joint_;
 };
 }  // namespace standard_robot_pp_ros2
 

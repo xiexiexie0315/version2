@@ -10,6 +10,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/referee/Buff.msg"
@@ -20,6 +21,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/referee/RfidStatus.msg"
   "msg/referee/RobotStatus.msg"
 
+  "msg/AutoAimData.msg"
+  "msg/AutoAimCmd.msg"
   "msg/Gimbal.msg"
   "msg/GimbalCmd.msg"
   "msg/Models.msg"
@@ -29,6 +32,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
 
   DEPENDENCIES
     geometry_msgs
+    std_msgs
 )
 
 

@@ -38,7 +38,6 @@ StandardRobotPpRos2Node::StandardRobotPpRos2Node(const rclcpp::NodeOptions & opt
 {
   RCLCPP_INFO(get_logger(), "Start StandardRobotPpRos2Node!");
 
-  send_robot_cmd_data_.data.posture.command = POSTURE_NO_REQUEST;
   getParams();
   createPublisher();
   createSubscription();
@@ -82,9 +81,9 @@ void StandardRobotPpRos2Node::createPublisher()
 {
   posture_state_pub_ = this->create_publisher<rmoss_interfaces::msg::PostureState>(
     "robot_base/posture_state", rclcpp::QoS(1).reliable().transient_local());
-  chassis_joint_state_pub_ = this->create_publisher<sensor_msgs::msg::JointState>(
-    "serial/chassis_joint_state", 10);
-  imu_pub_ = this->create_publisher<sensor_msgs::msg::Imu>("serial/imu", 10);
+  chassis_joint_state_pub_ =
+    this->create_publisher<sensor_msgs::msg::JointState>("serial/chassis_joint_state", 10);
+  auto_aim_pub_ = this->create_publisher<pb_rm_interfaces::msg::AutoAimData>("serial/auto_aim", 10);
   robot_state_info_pub_ =
     this->create_publisher<pb_rm_interfaces::msg::RobotStateInfo>("serial/robot_state_info", 10);
   joint_state_pub_ =
@@ -122,16 +121,9 @@ void StandardRobotPpRos2Node::createSubscription()
     "cmd_vel", 10,
     std::bind(&StandardRobotPpRos2Node::cmdVelCallback, this, std::placeholders::_1));
 
-  cmd_gimbal_joint_sub_ = this->create_subscription<sensor_msgs::msg::JointState>(
-    "cmd_gimbal_joint", 10,
-    std::bind(&StandardRobotPpRos2Node::cmdGimbalJointCallback, this, std::placeholders::_1));
-
-  cmd_shoot_sub_ = this->create_subscription<example_interfaces::msg::UInt8>(
-    "cmd_shoot", 10,
-    std::bind(&StandardRobotPpRos2Node::cmdShootCallback, this, std::placeholders::_1));
-  cmd_tracking_sub_ = this->create_subscription<auto_aim_interfaces::msg::Target>(
-    "tracker/target", 10,
-    std::bind(&StandardRobotPpRos2Node::visionTargetCallback, this, std::placeholders::_1));
+  auto_aim_cmd_sub_ = this->create_subscription<pb_rm_interfaces::msg::AutoAimCmd>(
+    "cmd_auto_aim", 10,
+    std::bind(&StandardRobotPpRos2Node::cmdAutoAimCallback, this, std::placeholders::_1));
 }
 
 void StandardRobotPpRos2Node::getParams()
@@ -316,12 +308,12 @@ void StandardRobotPpRos2Node::receiveData()
           ReceiveDebugData debug_data = fromVector<ReceiveDebugData>(data_buf);
           publishDebugData(debug_data);
         } break;
-        case ID_IMU: {
-          if (data_buf.size() != sizeof(ReceiveImuData)) {
+        case ID_AUTO_AIM: {
+          if (data_buf.size() != sizeof(ReceiveAutoAimData)) {
             break;
           }
-          ReceiveImuData imu_data = fromVector<ReceiveImuData>(data_buf);
-          publishImuData(imu_data);
+          ReceiveAutoAimData auto_aim_data = fromVector<ReceiveAutoAimData>(data_buf);
+          publishAutoAimData(auto_aim_data);
         } break;
         case ID_ROBOT_STATE_INFO: {
           if (data_buf.size() != sizeof(ReceiveRobotInfoData)) {
@@ -338,7 +330,11 @@ void StandardRobotPpRos2Node::receiveData()
           publishEventData(event_data);
         } break;
         case ID_PID_DEBUG: {
-          RCLCPP_WARN(get_logger(), "Not implemented yet!");
+          if (data_buf.size() != sizeof(ReceivePidDebugData) || !debug_) {
+            break;
+          }
+          auto packet = fromVector<ReceivePidDebugData>(data_buf);
+          publishPidDebugData(packet);
         } break;
         case ID_ALL_ROBOT_HP: {
           if (data_buf.size() != sizeof(ReceiveAllRobotHpData)) {
@@ -397,6 +393,13 @@ void StandardRobotPpRos2Node::receiveData()
           ReceiveBuff buff = fromVector<ReceiveBuff>(data_buf);
           publishBuff(buff);
         } break;
+        case ID_POSTURE_STATE: {
+          if (data_buf.size() != sizeof(ReceivePostureState)) {
+            break;
+          }
+          auto packet = fromVector<ReceivePostureState>(data_buf);
+          publishPostureState(packet);
+        } break;
         default: {
           RCLCPP_WARN(get_logger(), "Invalid id: %d", data_buf[2]);
         } break;
@@ -439,46 +442,59 @@ void StandardRobotPpRos2Node::publishDebugData(ReceiveDebugData & received_debug
   }
 }
 
-void StandardRobotPpRos2Node::publishImuData(ReceiveImuData & imu_data)
+void StandardRobotPpRos2Node::publishAutoAimData(ReceiveAutoAimData & packet)
 {
+  pb_rm_interfaces::msg::AutoAimData msg;
+  msg.header.stamp = now();
+  msg.header.frame_id = "gimbal_pitch_odom";
+  msg.mode = packet.data.mode;
+  for (size_t i = 0; i < msg.q.size(); ++i) {
+    msg.q[i] = packet.data.q[i];
+  }
+  msg.yaw = packet.data.yaw;
+  msg.yaw_vel = packet.data.yaw_vel;
+  msg.pitch = packet.data.pitch;
+  msg.pitch_vel = packet.data.pitch_vel;
+  msg.bullet_speed = packet.data.bullet_speed;
+  msg.bullet_count = packet.data.bullet_count;
+  auto_aim_pub_->publish(msg);
+
+  // Preserve the existing TF inputs; encoder angles arrive independently in the joint packet.
   sensor_msgs::msg::JointState joint_msg;
-  sensor_msgs::msg::Imu imu_msg;
-  imu_msg.header.stamp = joint_msg.header.stamp = now();
-  imu_msg.header.frame_id = "gimbal_pitch_odom";
-
-  // Convert Euler angles to quaternion
-  tf2::Quaternion q;
-  q.setRPY(imu_data.data.roll, imu_data.data.pitch, imu_data.data.yaw);
-  imu_msg.orientation = tf2::toMsg(q);
-  imu_msg.angular_velocity.x = imu_data.data.roll_vel;
-  imu_msg.angular_velocity.y = imu_data.data.pitch_vel;
-  imu_msg.angular_velocity.z = imu_data.data.yaw_vel;
-  imu_pub_->publish(imu_msg);
-
-  joint_msg.name = {
-    "gimbal_pitch_joint",
-    "gimbal_yaw_joint",
-    "gimbal_pitch_odom_joint",
-    "gimbal_yaw_odom_joint",
-  };
-  joint_msg.position = {
-    imu_data.data.pitch,
-    imu_data.data.yaw,
-    last_gimbal_pitch_odom_joint_,
-    last_gimbal_yaw_odom_joint_,
-  };
+  joint_msg.header = msg.header;
+  joint_msg.name = {"gimbal_pitch_joint", "gimbal_yaw_joint"};
+  joint_msg.position = {packet.data.pitch, packet.data.yaw};
   joint_state_pub_->publish(joint_msg);
+}
+
+void StandardRobotPpRos2Node::publishPostureState(ReceivePostureState & packet)
+{
+  rmoss_interfaces::msg::PostureState msg;
+  msg.stamp = now();
+  msg.tid = packet.data.tid;
+  msg.state = packet.data.state;
+  msg.error_code = packet.data.error_code;
+  posture_state_pub_->publish(msg);
+}
+
+void StandardRobotPpRos2Node::publishPidDebugData(ReceivePidDebugData & packet)
+{
+  const std::vector<std::pair<std::string, float>> values = {
+    {"fdb", static_cast<float>(packet.data.fdb)},
+    {"ref", static_cast<float>(packet.data.ref)},
+    {"pid_out", static_cast<float>(packet.data.pid_out)}};
+  for (const auto & value : values) {
+    if (debug_pub_map_.find(value.first) == debug_pub_map_.end()) {
+      createNewDebugPublisher(value.first);
+    }
+    example_interfaces::msg::Float64 msg;
+    msg.data = value.second;
+    debug_pub_map_.at(value.first)->publish(msg);
+  }
 }
 
 void StandardRobotPpRos2Node::publishRobotInfo(ReceiveRobotInfoData & robot_info)
 {
-  rmoss_interfaces::msg::PostureState posture;
-  posture.stamp = now();
-  posture.tid = robot_info.data.posture.tid;
-  posture.state = robot_info.data.posture.state;
-  posture.error_code = robot_info.data.posture.error_code;
-  posture_state_pub_->publish(posture);
-
   pb_rm_interfaces::msg::RobotStateInfo msg;
 
   msg.header.stamp.sec = robot_info.time_stamp / 1000;
@@ -492,6 +508,11 @@ void StandardRobotPpRos2Node::publishRobotInfo(ReceiveRobotInfoData & robot_info
   msg.models.custom_controller =
     robot_models_.custom_controller.at(robot_info.data.type.custom_controller);
 
+  msg.chassis_state = robot_info.data.state.chassis;
+  msg.gimbal_state = robot_info.data.state.gimbal;
+  msg.shoot_state = robot_info.data.state.shoot;
+  msg.arm_state = robot_info.data.state.arm;
+  msg.custom_controller_state = robot_info.data.state.custom_controller;
   robot_state_info_pub_->publish(msg);
 }
 
@@ -575,12 +596,6 @@ void StandardRobotPpRos2Node::publishRobotMotion(ReceiveRobotMotionData & robot_
   msg.angular.z = robot_motion.data.speed_vector.wz;
 
   robot_motion_pub_->publish(msg);
-
-  sensor_msgs::msg::JointState joint_msg;
-  joint_msg.header.stamp = now();
-  joint_msg.name = {"big_yaw"};
-  joint_msg.position = {robot_motion.data.big_yaw};
-  chassis_joint_state_pub_->publish(joint_msg);
 }
 
 void StandardRobotPpRos2Node::publishGroundRobotPosition(
@@ -682,8 +697,14 @@ void StandardRobotPpRos2Node::publishRobotStatus(ReceiveRobotStatus & robot_stat
 
 void StandardRobotPpRos2Node::publishJointState(ReceiveJointState & packet)
 {
-  last_gimbal_pitch_odom_joint_ = packet.data.pitch;
-  last_gimbal_yaw_odom_joint_ = packet.data.yaw;
+  sensor_msgs::msg::JointState msg;
+  msg.header.stamp = now();
+  msg.name = {"gimbal_pitch_odom_joint", "gimbal_yaw_odom_joint"};
+  msg.position = {packet.data.pitch, packet.data.yaw};
+  joint_state_pub_->publish(msg);
+  msg.name = {"big_yaw"};
+  msg.position = {packet.data.big_yaw};
+  chassis_joint_state_pub_->publish(msg);
 }
 
 void StandardRobotPpRos2Node::publishBuff(ReceiveBuff & buff)
@@ -715,21 +736,39 @@ void StandardRobotPpRos2Node::sendData()
     }
 
     try {
-      SendRobotCmdData command;
+      SendNavigationCmdData navigation;
+      SendAutoAimCmdData auto_aim;
+      SendPostureCmdData posture;
+      bool send_auto_aim;
+      bool send_posture;
       {
         const std::lock_guard<std::mutex> lock(robot_command_mutex_);
-        command = send_robot_cmd_data_;
-        if (std::chrono::duration<double>(
-            std::chrono::steady_clock::now() - last_cmd_vel_time_).count() > cmd_vel_timeout_)
-        {
-          command.data.speed_vector = {};
+        navigation = send_navigation_cmd_data_;
+        if (
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - last_cmd_vel_time_)
+            .count() > cmd_vel_timeout_) {
+          navigation.data = {};
         }
+        auto_aim = send_auto_aim_cmd_data_;
+        posture = send_posture_cmd_data_;
+        send_auto_aim = auto_aim_cmd_updated_;
+        send_posture = posture_cmd_updated_;
+        auto_aim_cmd_updated_ = false;
+        posture_cmd_updated_ = false;
       }
-      command.frame_header = {SOF_SEND, sizeof(SendRobotCmdData) - 6, ID_ROBOT_CMD, 0};
-      crc8::append_CRC8_check_sum(reinterpret_cast<uint8_t *>(&command), sizeof(HeaderFrame));
-      crc16::append_CRC16_check_sum(reinterpret_cast<uint8_t *>(&command), sizeof(command));
-      serial_driver_->port()->send(toVector(command));
-
+      const auto send_packet = [this](auto command, uint8_t id) {
+        command.frame_header = {SOF_SEND, sizeof(command) - 6, id, 0};
+        crc8::append_CRC8_check_sum(reinterpret_cast<uint8_t *>(&command), sizeof(HeaderFrame));
+        crc16::append_CRC16_check_sum(reinterpret_cast<uint8_t *>(&command), sizeof(command));
+        serial_driver_->port()->send(toVector(command));
+      };
+      send_packet(navigation, ID_NAVIGATION_CMD);
+      if (send_auto_aim) {
+        send_packet(auto_aim, ID_AUTO_AIM_CMD);
+      }
+      if (send_posture) {
+        send_packet(posture, ID_POSTURE_CMD);
+      }
     } catch (const std::exception & ex) {
       RCLCPP_ERROR(get_logger(), "Error sending data: %s", ex.what());
       is_usb_ok_ = false;
@@ -746,50 +785,32 @@ void StandardRobotPpRos2Node::cmdPostureCallback(
     return;
   }
   const std::lock_guard<std::mutex> lock(robot_command_mutex_);
-  send_robot_cmd_data_.data.posture.tid = msg->tid;
-  send_robot_cmd_data_.data.posture.command = msg->command;
+  send_posture_cmd_data_.data.tid = msg->tid;
+  send_posture_cmd_data_.data.command = msg->command;
+  posture_cmd_updated_ = true;
 }
 
 void StandardRobotPpRos2Node::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg)
 {
   const std::lock_guard<std::mutex> lock(robot_command_mutex_);
   last_cmd_vel_time_ = std::chrono::steady_clock::now();
-  send_robot_cmd_data_.data.speed_vector.vx = msg->linear.x;
-  send_robot_cmd_data_.data.speed_vector.vy = msg->linear.y;
-  send_robot_cmd_data_.data.speed_vector.wz = msg->angular.z;
+  send_navigation_cmd_data_.data.vx = msg->linear.x;
+  send_navigation_cmd_data_.data.vy = msg->linear.y;
+  send_navigation_cmd_data_.data.wz = msg->angular.z;
 }
 
-void StandardRobotPpRos2Node::cmdGimbalJointCallback(
-  const sensor_msgs::msg::JointState::SharedPtr msg)
-{
-  if (msg->name.size() != msg->position.size()) {
-    RCLCPP_ERROR(
-      get_logger(), "JointState message name and position arrays are of different sizes");
-    return;
-  }
-
-  const std::lock_guard<std::mutex> lock(robot_command_mutex_);
-  for (size_t i = 0; i < msg->name.size(); ++i) {
-    if (msg->name[i] == "gimbal_pitch_joint") {
-      send_robot_cmd_data_.data.gimbal.pitch = msg->position[i];
-    } else if (msg->name[i] == "gimbal_yaw_joint") {
-      send_robot_cmd_data_.data.gimbal.yaw = msg->position[i];
-    }
-  }
-}
-
-void StandardRobotPpRos2Node::visionTargetCallback(
-  const auto_aim_interfaces::msg::Target::SharedPtr msg)
+void StandardRobotPpRos2Node::cmdAutoAimCallback(
+  const pb_rm_interfaces::msg::AutoAimCmd::SharedPtr msg)
 {
   const std::lock_guard<std::mutex> lock(robot_command_mutex_);
-  send_robot_cmd_data_.data.tracking.tracking = msg->tracking;
-}
-
-void StandardRobotPpRos2Node::cmdShootCallback(const example_interfaces::msg::UInt8::SharedPtr msg)
-{
-  const std::lock_guard<std::mutex> lock(robot_command_mutex_);
-  send_robot_cmd_data_.data.shoot.fric_on = true;
-  send_robot_cmd_data_.data.shoot.fire = msg->data;
+  send_auto_aim_cmd_data_.data.mode = msg->mode;
+  send_auto_aim_cmd_data_.data.yaw = msg->yaw;
+  send_auto_aim_cmd_data_.data.yaw_vel = msg->yaw_vel;
+  send_auto_aim_cmd_data_.data.yaw_acc = msg->yaw_acc;
+  send_auto_aim_cmd_data_.data.pitch = msg->pitch;
+  send_auto_aim_cmd_data_.data.pitch_vel = msg->pitch_vel;
+  send_auto_aim_cmd_data_.data.pitch_acc = msg->pitch_acc;
+  auto_aim_cmd_updated_ = true;
 }
 
 void StandardRobotPpRos2Node::setParam(const rclcpp::Parameter & param)
@@ -889,7 +910,6 @@ bool StandardRobotPpRos2Node::callTriggerService(const std::string & service_nam
   RCLCPP_ERROR(get_logger(), "Service %s call failed", service_name.c_str());
   return false;
 }
-
 }  // namespace standard_robot_pp_ros2
 
 #include "rclcpp_components/register_node_macro.hpp"

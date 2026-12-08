@@ -117,83 +117,105 @@ colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
 串口通信部分参考了 [rm_vision - serial_driver](https://github.com/chenjunnn/rm_serial_driver.git)，通信协议参考 DJI 裁判系统通信协议。
 
 
-## HNU 导航、过洞通信扩展
+## HNU 七类业务通信
 
-本节对应当前上位机实现。电控必须同步扩展包长度、字段和速度坐标约定；
-本仓库未包含电控固件，也未由本次修改完成实车联调。自瞄收发、0x02/0x0C、
-云台管理器、ROS消息定义和行为树保持原样。
+本节与 `include/standard_robot_pp_ros2/packet_typedef.hpp`、节点收发代码及
+`test/test_serial_bridge.py` 对应。当前布局替代旧混合协议，不同时解析旧布局。
+电控必须同步修改；本次没有修改 C 板固件，也没有完成硬件联调。
+
+### 业务与职责
+
+| 类别 | 下发 | 上传 |
+|---|---|---|
+| 自瞄 | SP mode、yaw/yaw_vel/yaw_acc、pitch/pitch_vel/pitch_acc | SP mode、q[4]、yaw/yaw_vel、pitch/pitch_vel、bullet_speed、bullet_count |
+| 导航 | vx/vy/wz | 实际 vx/vy/wz |
+| 关节 | 无 | pitch、yaw、big_yaw |
+| 姿态 | tid、command | tid、state、error_code |
+| 裁判系统 | 无 | 原事件、血量、比赛、位置、RFID、机器人状态、增益 |
+| 机器人信息 | 无 | 原部件型号和部件状态 |
+| 调试 | 无 | 原通用调试和 PID 调试数据 |
+
+扫描、底盘自旋、大 yaw 补偿、回中、折叠、展开及控制权仲裁均由下位机执行。
+上位机不发送扫描请求，不根据姿态状态修改自瞄请求。自瞄下发 mode：
+0 不控制，1 控制不开火，2 控制且开火；上传 mode 沿用 SP 的
+0 空闲、1 自瞄、2 小符、3 大符。上传/下发 mode 不是同一枚举。
+不增加 control_request、fire_request、target_valid、序号或有效期字段。
 
 ### 帧格式与布局
 
-沿用 packed 结构体、0x5A 帧头、LEN、ID、CRC8、CRC16。
-LEN 为包括 uint32 time_stamp 在内的数据段字节数，整帧长度为 LEN+6。
-字段以小端排列，float 为32位。偏移从未转义逻辑帧的帧头0开始；
-以下扩展追加在原数据末尾、CRC16之前，原业务字段偏移不变。
-接收方向继续使用原转义：除首字节外，0x5A -> 0x5B 0x01，0x5B -> 0x5B 0x02；
-先还原再校验CRC。发送方向保留原节点直接发送结构体的方式，不额外增加转义层。
+沿用原 packed 结构体、小端、float32、0x5A、LEN、ID、CRC8、CRC16。
+`frame_header(4) + time_stamp(4) + data(n) + CRC16(2)`。
+LEN 包括原有 time_stamp，整帧长度为 LEN+6；time_stamp 保留原公共帧字段，
+不属于新增 SP 业务字段。当前发送时间戳继续保留原初始化值0，未新增时钟同步。
+CRC 算法保持原实现。接收方向仍使用原转义：除首字节外，
+0x5A -> 0x5B 0x01，0x5B -> 0x5B 0x02；还原后校验。
+发送方向仍直接发送逻辑帧，不新增转义层。
 
-| 方向 | ID | 结构体 | LEN | 总长 | 新字段偏移 |
+| 方向 | ID | 结构体 | LEN | 总长 | data 字段顺序 |
 |---|---|---|---|---|---|
-| 上到下 | 0x01 | SendRobotCmdData | 45 | 51 | tid=47, command=48 |
-| 下到上 | 0x03 | ReceiveRobotInfoData | 10 | 16 | tid=11, state=12, error_code=13 |
-| 下到上 | 0x08 | ReceiveRobotMotionData | 20 | 26 | big_yaw=20，float32 rad |
+| 下发 | 0x01 | SendNavigationCmdData | 16 | 22 | vx, vy, wz（3×float32） |
+| 下发 | 0x02 | SendAutoAimCmdData | 29 | 35 | mode(uint8), yaw, yaw_vel, yaw_acc, pitch, pitch_vel, pitch_acc（6×float32） |
+| 下发 | 0x03 | SendPostureCmdData | 6 | 12 | tid(uint8), command(uint8) |
+| 上传 | 0x02 | ReceiveAutoAimData | 43 | 49 | mode(uint8), q[4](float32,wxyz), yaw, yaw_vel, pitch, pitch_vel, bullet_speed（5×float32）, bullet_count(uint16) |
+| 上传 | 0x03 | ReceiveRobotInfoData | 7 | 13 | 原 type(2字节), 原 state(1字节) |
+| 上传 | 0x08 | ReceiveRobotMotionData | 16 | 22 | vx, vy, wz（3×float32） |
+| 上传 | 0x0C | ReceiveJointState | 16 | 22 | pitch, yaw, big_yaw（3×float32） |
+| 上传 | 0x0E | ReceivePostureState | 7 | 13 | tid, state, error_code（3×uint8） |
 
-RobotCmd 原数据排列：time_stamp，vx/vy/wz，chassis.roll/pitch/yaw/leg_lenth，
-gimbal.pitch/yaw，fire/fric_on/tracking，然后追加 posture.tid/command。
-RobotInfo 原 type(2字节)与部件 state(1字节)保留，追加3字节姿态状态。
-RobotMotion 原 time_stamp、vx/vy/wz 保留，追加 big_yaw。
-当前解析器只接受新长度，不同时解析旧长度。
+裁判包 ID 0x04/0x06/0x07/0x09/0x0A/0x0B/0x0D、通用调试0x01、PID调试0x05
+的结构和 CRC 保持不变。PID调试使用原 fdb/ref/pid_out 发布到 serial/debug 对应话题。
+删除旧 SendRobotCmdData、ReceiveImuData；原 IMU业务由 SP四元数和云台数据替代；
+RobotMotion不再含big_yaw，RobotInfo不再含posture。旧包不是兼容入口。
 
-### 姿态请求和结果
+### ROS 转发与发送顺序
 
-- 订阅 robot_base/posture_cmd，类型 rmoss_interfaces/msg/PostureCmd。
-- 回调将 tid、command 写入 RobotCmd.data.posture，随原5ms发送线程重复发送。
-- 启动时 command=0xFF 表示未请求姿态，电控忽略该值，不能将启动默认值解释为展开。
-- command=0 请求 NORMAL，command=1 请求 TUNNEL。
-- 电控重复收到相同 tid+command 不重启动作、不重置超时；故障后新编号才能显式重试。
-- 电控周期上传 RobotInfo（建议50Hz），未收到请求时也上传当前状态。
-- 收包发布 robot_base/posture_state，类型 rmoss_interfaces/msg/PostureState，
-  可靠且 transient_local；stamp使用上位机接收时间，其余字段逐项映射。
-- state: 0 UNKNOWN，1 CENTERING，2 FOLDING，3 TUNNEL_READY，4 UNFOLDING，
-  5 NORMAL_READY，6 FAULT。
-- error_code: 0无故障，1反馈超时，2归中超时，3折叠动作超时，4未使能/掉电，
-  5未配置，6切换总超时，7姿态偏离。不增加 feedback_ready 或 command 回显。
+| ROS 接口 | 方向 | 类型 | 来源/去向 |
+|---|---|---|---|
+| cmd_vel | 订阅 | geometry_msgs/msg/Twist | 导航命令包 |
+| cmd_auto_aim | 订阅 | pb_rm_interfaces/msg/AutoAimCmd | SP字段逐项写入自瞄命令包 |
+| robot_base/posture_cmd | 订阅 | rmoss_interfaces/msg/PostureCmd | 姿态请求包 |
+| serial/auto_aim | 发布 | pb_rm_interfaces/msg/AutoAimData | 完整 SP 上传业务字段；header.stamp为主机接收时间 |
+| serial/robot_motion | 发布 | geometry_msgs/msg/Twist | 只含实际底盘运动 |
+| serial/chassis_joint_state | 发布 | sensor_msgs/msg/JointState | 关节包 big_yaw |
+| serial/gimbal_joint_state | 发布 | sensor_msgs/msg/JointState | 关节包pitch/yaw及自瞄包pitch/yaw，按原TF命名分别发布 |
+| robot_base/posture_state | 发布 | rmoss_interfaces/msg/PostureState | 独立姿态执行包 |
+| serial/robot_state_info | 发布 | pb_rm_interfaces/msg/RobotStateInfo | 部件型号和原部件状态 |
 
-电控按仿真分工：TUNNEL关闭自旋、暂停自瞄与扫描，归中后折叠并保持，实际到位才报告READY；
-NORMAL展开完成后恢复普通控制、大yaw补偿与扫描、底盘自旋。故障保持自旋关闭且不自动展开。
-上位机负责平移、洞道代价地图放行和导航，电控负责机构动作。取消上位机任务不自动展开。
+沿用 receiveData -> 解帧/CRC -> switch ID -> publish 函数；
+订阅回调只更新对应缓存。单个 sendData 线程保留原5ms循环，顺序为
+导航 -> 自瞄 -> 姿态，不代表优先级或控制权仲裁。
+导航按原周期发送，保留既有 cmd_vel_timeout=0.3秒，过期只清零导航数据。
+自瞄与姿态有新 ROS 消息时在该线程转发最新缓存，不凭空生成请求、不重复填充其他业务。
+启动时不发送姿态请求，不将默认值解释为展开。未收到自瞄消息时不生成自瞄命令。
+旧 cmd_gimbal_joint/cmd_shoot/tracker/target 不再用于拼装下发数据，
+正式 launch 不启动 gimbal_manager；其源码和独立可执行程序保留。
+SP的ROS适配由后续自瞄侧实现，本次只完成standpp收发接口。
 
-### 导航速度与模型TF
+### 导航、关节与姿态约定
 
-cmd_vel 为 geometry_msgs/msg/Twist。串口字段直接对应：
-`vx=linear.x, vy=linear.y, wz=angular.z`，不再使用旧的交换/反号映射。
-平移属于 upper_platform 坐标，电控根据 big_yaw 转到底盘坐标；电机安装方向由电控映射。
-当前哨兵模式与仿真一致，由电控管理自旋，忽略上位机wz，不重复叠加自旋。
+vx=linear.x、vy=linear.y、wz=angular.z，保持当前导航ROS接口。
+平移属于 upper_platform 坐标，由电控根据 big_yaw 转到底盘坐标。
+当前哨兵与仿真一致，自旋由电控管理，忽略上位机wz，不叠加两份自旋。
+大yaw不归导航控制，关节包big_yaw描述 chassis -> upper_platform实测角度。
+关节包pitch/yaw沿用原0x0C的关节定义，对应 gimbal_pitch_odom_joint/gimbal_yaw_odom_joint；
+自瞄包pitch/yaw沿用SP惯性角语义，对应原 gimbal_pitch_joint/gimbal_yaw_joint 输入。
+rad、rad/s、rad/s²分别用于角度、角速度、角加速度；弹速m/s，速度m/s。
+以上角度的零点、正方向及IMU参考系仍须与C板固件和模型标定一致，不做额外变换。
 
-网关 cmd_vel_timeout 默认0.3秒，未收到新cmd_vel时发送零速度，不改变缓存姿态请求。
-fake_vel_transform 同名参数默认0.3秒，按原始导航指令接收时刻计时；
-odometry/local_plan不会刷新它，过期后同步回调和50Hz定时器均输出零平移。
-原cmd_spin语义保留，当前实车init_spin_speed=0，自旋由电控负责。
-电控另按仿真已有命令超时处理平移，不能把串口不断帧当成导航指令持续有效。
+姿态command为NORMAL=0、TUNNEL=1。tid/state/error_code和原ROS消息保持不变：
+state为UNKNOWN=0、CENTERING=1、FOLDING=2、TUNNEL_READY=3、UNFOLDING=4、NORMAL_READY=5、FAULT=6；
+error_code为原0..7定义。下位机对重复tid+command保持幂等，实际上到位后才报告READY。
+TUNNEL由下位机停止自旋、回中、折叠；NORMAL展开后恢复自主控制；
+上位机仍负责导航与洞道代价地图，不因取消任务自动请求展开。
+关节状态与姿态执行状态是不同数据，不互相推导完成状态。
 
-RobotMotion继续发布 serial/robot_motion（Twist），并将 big_yaw 发布为
-serial/chassis_joint_state（sensor_msgs/msg/JointState），name=[big_yaw]，position=[实测角度]。
-它描述模型 chassis -> upper_platform 关节，电控需标定零点和正方向到模型约定。
-joint_state_publisher.source_list 已加入该话题，供 robot_state_publisher 更新TF。
-不能同时运行仿真关节桥和实车反馈来驱动同一机器人的关节。
+### 裁判系统、机器人信息与验证
 
-### 裁判系统与启动
+裁判话题和机器人型号映射保留。RobotStateInfo补充原串口已存在的五个部件state位，
+不再从RobotInfo发布姿态执行状态。串口配置和namespace沿用原launch参数。
+仿真仅测试导航/过洞，不接入自瞄；仿真与实车不能同时驱动同一机器人的关节话题。
 
-0x07 -> referee/game_status；0x0B -> referee/robot_status；0x0A -> referee/rfid_status。
-沿用已有消息和黑板，不传 *_received、match_resupplying 等上位机内部变量。
-串口设备和namespace由原launch参数传入；在同一namespace运行行为树、导航和通信桥。
-实车统一参数为 pb2025_sentry_bringup/params/node_params.yaml；独立通信默认参数为
-本包 config/standard_robot_pp_ros2.yaml。独立导航入口的reality参数也已对齐超时和自旋设置。
-
-### 无硬件验证
-
-先编译 standard_robot_pp_ros2、fake_vel_transform，再加载 install/setup.bash。
-`test/test_serial_bridge.py` 用PTY模拟电控，验证长度/CRC/转义、姿态、速度映射和过期、
-大yaw及三类裁判消息，不打开硬件串口。
-`fake_vel_transform/test/test_stop_cache.py` 验证停止替换缓存、同步输入持续时原速度过期，
-以及同步输入停更时定时器仍输出零平移。
+构建 pb_rm_interfaces、standard_robot_pp_ros2，加载对应 install/setup.bash 后运行
+`python3 -m pytest src/standard_robot_pp_ros2/test/test_serial_bridge.py -q`。
+原PTY测试现覆盖独立导航/姿态、自瞄字段映射、关节与运动分离、机器人信息、PID和裁判数据，
+保持长度/CRC/转义验证，不打开硬件。数据包变化需要电控同步实现，原固件不能直接使用。

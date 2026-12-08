@@ -27,7 +27,7 @@ const uint8_t SOF_SEND = 0x5A;
 
 // Receive
 const uint8_t ID_DEBUG = 0x01;
-const uint8_t ID_IMU = 0x02;
+const uint8_t ID_AUTO_AIM = 0x02;
 const uint8_t ID_ROBOT_STATE_INFO = 0x03;
 const uint8_t ID_EVENT_DATA = 0x04;
 const uint8_t ID_PID_DEBUG = 0x05;
@@ -39,9 +39,11 @@ const uint8_t ID_RFID_STATUS = 0x0A;
 const uint8_t ID_ROBOT_STATUS = 0x0B;
 const uint8_t ID_JOINT_STATE = 0x0C;
 const uint8_t ID_BUFF = 0x0D;
+const uint8_t ID_POSTURE_STATE = 0x0E;
 // Send
-const uint8_t ID_ROBOT_CMD = 0x01;
-const uint8_t POSTURE_NO_REQUEST = 0xFF;
+const uint8_t ID_NAVIGATION_CMD = 0x01;
+const uint8_t ID_AUTO_AIM_CMD = 0x02;
+const uint8_t ID_POSTURE_CMD = 0x03;
 
 const uint8_t DEBUG_PACKAGE_NUM = 10;
 const uint8_t DEBUG_PACKAGE_NAME_LEN = 10;
@@ -115,27 +117,22 @@ struct ReceiveDebugData
   uint16_t checksum;
 } __attribute__((packed));
 
-// IMU 数据包
-struct ReceiveImuData
+// 自瞄数据包：业务字段与 SP GimbalToVision 一致。
+struct ReceiveAutoAimData
 {
   HeaderFrame frame_header;
   uint32_t time_stamp;
-
   struct
   {
-    float yaw;    // rad
-    float pitch;  // rad
-    float roll;   // rad
-
-    float yaw_vel;    // rad/s
-    float pitch_vel;  // rad/s
-    float roll_vel;   // rad/s
-
-    // float x_accel;  // m/s^2
-    // float y_accel;  // m/s^2
-    // float z_accel;  // m/s^2
+    uint8_t mode;
+    float q[4];  // wxyz
+    float yaw;
+    float yaw_vel;
+    float pitch;
+    float pitch_vel;
+    float bullet_speed;
+    uint16_t bullet_count;
   } __attribute__((packed)) data;
-
   uint16_t crc;
 } __attribute__((packed));
 
@@ -169,13 +166,6 @@ struct ReceiveRobotInfoData
       uint8_t custom_controller : 1;
       uint8_t reserve : 3;
     } __attribute__((packed)) state;
-
-    struct
-    {
-      uint8_t tid;
-      uint8_t state;
-      uint8_t error_code;
-    } __attribute__((packed)) posture;
   } __attribute__((packed)) data;
 
   uint16_t crc;
@@ -280,7 +270,6 @@ struct ReceiveRobotMotionData
       float vy;
       float wz;
     } __attribute__((packed)) speed_vector;
-    float big_yaw;  // chassis -> upper_platform joint position, rad
   } __attribute__((packed)) data;
   uint16_t crc;
 } __attribute__((packed));
@@ -378,7 +367,7 @@ struct ReceiveRobotStatus
   uint16_t crc;
 } __attribute__((packed));
 
-// 云台状态数据包
+// 关节数据包：pitch/yaw 沿用原关节角定义，big_yaw 为 chassis -> upper_platform。
 struct ReceiveJointState
 {
   HeaderFrame frame_header;
@@ -388,8 +377,23 @@ struct ReceiveJointState
   {
     float pitch;
     float yaw;
+    float big_yaw;
   } __attribute__((packed)) data;
 
+  uint16_t crc;
+} __attribute__((packed));
+
+// 姿态执行数据包，与 PostureState 的 tid/state/error_code 对应。
+struct ReceivePostureState
+{
+  HeaderFrame frame_header;
+  uint32_t time_stamp;
+  struct
+  {
+    uint8_t tid;
+    uint8_t state;
+    uint8_t error_code;
+  } __attribute__((packed)) data;
   uint16_t crc;
 } __attribute__((packed));
 
@@ -415,59 +419,58 @@ struct ReceiveBuff
 /* Send data                                            */
 /********************************************************/
 
-struct SendRobotCmdData
+// 导航命令：不包含大 yaw 或机构姿态。
+struct SendNavigationCmdData
 {
   HeaderFrame frame_header;
-
   uint32_t time_stamp;
-
   struct
   {
-    struct
-    {
-      float vx;
-      float vy;
-      float wz;
-    } __attribute__((packed)) speed_vector;
-
-    struct
-    {
-      float roll;
-      float pitch;
-      float yaw;
-      float leg_lenth;
-    } __attribute__((packed)) chassis;
-
-    struct
-    {
-      float pitch;
-      float yaw;
-    } __attribute__((packed)) gimbal;
-
-    struct
-    {
-      uint8_t fire;
-      uint8_t fric_on;
-    } __attribute__((packed)) shoot;
-
-    struct
-    {
-      bool tracking;
-    } __attribute__((packed)) tracking;
-
-    struct
-    {
-      uint8_t tid;
-      uint8_t command;  // 0: NORMAL, 1: TUNNEL, 0xFF: no request
-    } __attribute__((packed)) posture;
+    float vx;
+    float vy;
+    float wz;
   } __attribute__((packed)) data;
-
   uint16_t checksum;
 } __attribute__((packed));
 
-static_assert(sizeof(SendRobotCmdData) == 51, "RobotCmd wire size must be 51");
-static_assert(sizeof(ReceiveRobotInfoData) == 16, "RobotInfo wire size must be 16");
-static_assert(sizeof(ReceiveRobotMotionData) == 26, "RobotMotion wire size must be 26");
+// 自瞄命令：业务字段与 SP VisionToGimbal 一致。
+struct SendAutoAimCmdData
+{
+  HeaderFrame frame_header;
+  uint32_t time_stamp;
+  struct
+  {
+    uint8_t mode;  // 0: 不控制, 1: 控制不开火, 2: 控制且开火
+    float yaw;
+    float yaw_vel;
+    float yaw_acc;
+    float pitch;
+    float pitch_vel;
+    float pitch_acc;
+  } __attribute__((packed)) data;
+  uint16_t checksum;
+} __attribute__((packed));
+
+struct SendPostureCmdData
+{
+  HeaderFrame frame_header;
+  uint32_t time_stamp;
+  struct
+  {
+    uint8_t tid;
+    uint8_t command;  // NORMAL=0, TUNNEL=1
+  } __attribute__((packed)) data;
+  uint16_t checksum;
+} __attribute__((packed));
+
+static_assert(sizeof(SendNavigationCmdData) == 22, "Navigation wire size must be 22");
+static_assert(sizeof(SendAutoAimCmdData) == 35, "AutoAim command wire size must be 35");
+static_assert(sizeof(SendPostureCmdData) == 12, "Posture command wire size must be 12");
+static_assert(sizeof(ReceiveAutoAimData) == 49, "AutoAim wire size must be 49");
+static_assert(sizeof(ReceiveRobotInfoData) == 13, "RobotInfo wire size must be 13");
+static_assert(sizeof(ReceiveRobotMotionData) == 22, "RobotMotion wire size must be 22");
+static_assert(sizeof(ReceiveJointState) == 22, "Joint wire size must be 22");
+static_assert(sizeof(ReceivePostureState) == 13, "Posture state wire size must be 13");
 
 /********************************************************/
 /* template                                             */
@@ -490,7 +493,6 @@ inline std::vector<uint8_t> toVector(const T & data)
     packet.begin());
   return packet;
 }
-
 }  // namespace standard_robot_pp_ros2
 
 #endif  // STANDARD_ROBOT_PP_ROS2__PACKET_TYPEDEF_HPP_
