@@ -32,8 +32,10 @@ find_package(sp_msgs QUIET)
 
 # 如果找不到 ROS 环境，则跳过 ROS 相关的部分
 if(NOT ament_cmake_FOUND OR NOT rclcpp_FOUND OR NOT std_msgs_FOUND OR NOT rosidl_typesupport_cpp_FOUND OR NOT sp_msgs_FOUND)
-    message(WARNING "ROS2 not found, skipping ROS2 specific code.")
+    set(SP_ROS2_AVAILABLE OFF PARENT_SCOPE)
+    message(STATUS "ROS interface preserved but disabled: requires ament_cmake, rclcpp, std_msgs, rosidl_typesupport_cpp and sp_msgs.")
 else()
+    set(SP_ROS2_AVAILABLE ON PARENT_SCOPE)
     message(STATUS "ROS2 environment found, compiling ROS2-related code.")
     
     # 添加 ROS2 相关的文件

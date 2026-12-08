@@ -27,9 +27,8 @@ Planner::Planner(const std::string & config_path)
 Plan Planner::plan(Target target, double bullet_speed)
 {
   // 0. Check bullet speed
-  if (bullet_speed < 10 || bullet_speed > 25) {
-    bullet_speed = 22;
-  }
+  if (!std::isfinite(bullet_speed) || bullet_speed < 10 || bullet_speed > 25) return {};
+  if (target.ekf_x().size() != 11 || !target.ekf_x().allFinite()) return {};
 
   // 1. Predict fly_time
   Eigen::Vector3d xyz;
@@ -42,6 +41,7 @@ Plan Planner::plan(Target target, double bullet_speed)
     }
   }
   auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z());
+  if (bullet_traj.unsolvable) return {};
   target.predict(bullet_traj.fly_time);
 
   // 2. Get trajectory
@@ -70,7 +70,10 @@ Plan Planner::plan(Target target, double bullet_speed)
   pitch_solver_->work->Xref = traj.block(2, 0, 2, HORIZON);
   tiny_solve(pitch_solver_);
 
-  Plan plan;
+  if (!traj.allFinite() || !yaw_solver_->work->x.allFinite() || !yaw_solver_->work->u.allFinite() ||
+      !pitch_solver_->work->x.allFinite() || !pitch_solver_->work->u.allFinite()) return {};
+
+  Plan plan{};
   plan.control = true;
 
   plan.target_yaw = tools::limit_rad(traj(0, HALF_HORIZON) + yaw0);
@@ -95,7 +98,7 @@ Plan Planner::plan(Target target, double bullet_speed)
 
 Plan Planner::plan(std::optional<Target> target, double bullet_speed)
 {
-  if (!target.has_value()) return {false};
+  if (!target.has_value() || target->ekf_x().size() != 11 || !target->ekf_x().allFinite()) return {};
 
   double delay_time =
     std::abs(target->ekf_x()[7]) > decision_speed_ ? high_speed_delay_time_ : low_speed_delay_time_;
@@ -114,6 +117,10 @@ void Planner::setup_yaw_solver(const std::string & config_path)
   auto Q_yaw = tools::read<std::vector<double>>(yaml, "Q_yaw");
   auto R_yaw = tools::read<std::vector<double>>(yaml, "R_yaw");
 
+  if (Q_yaw.size() != 2 || R_yaw.size() != 1 || !std::isfinite(max_yaw_acc) || max_yaw_acc <= 0 ||
+      !std::isfinite(Q_yaw[0]) || !std::isfinite(Q_yaw[1]) || Q_yaw[0] < 0 || Q_yaw[1] < 0 ||
+      !std::isfinite(R_yaw[0]) || R_yaw[0] <= 0)
+    throw std::invalid_argument("Invalid yaw MPC weights or acceleration limit");
   Eigen::MatrixXd A{{1, DT}, {0, 1}};
   Eigen::MatrixXd B{{0}, {DT}};
   Eigen::VectorXd f{{0, 0}};
@@ -137,6 +144,10 @@ void Planner::setup_pitch_solver(const std::string & config_path)
   auto Q_pitch = tools::read<std::vector<double>>(yaml, "Q_pitch");
   auto R_pitch = tools::read<std::vector<double>>(yaml, "R_pitch");
 
+  if (Q_pitch.size() != 2 || R_pitch.size() != 1 || !std::isfinite(max_pitch_acc) || max_pitch_acc <= 0 ||
+      !std::isfinite(Q_pitch[0]) || !std::isfinite(Q_pitch[1]) || Q_pitch[0] < 0 || Q_pitch[1] < 0 ||
+      !std::isfinite(R_pitch[0]) || R_pitch[0] <= 0)
+    throw std::invalid_argument("Invalid pitch MPC weights or acceleration limit");
   Eigen::MatrixXd A{{1, DT}, {0, 1}};
   Eigen::MatrixXd B{{0}, {DT}};
   Eigen::VectorXd f{{0, 0}};

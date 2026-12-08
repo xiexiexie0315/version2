@@ -17,11 +17,11 @@ namespace auto_aim
 class Target
 {
 public:
-  ArmorName name;
-  ArmorType armor_type;
-  ArmorPriority priority;
-  bool jumped;
-  int last_id;  // debug only
+  ArmorName name = ArmorName::not_armor;
+  ArmorType armor_type = ArmorType::small;
+  ArmorPriority priority = ArmorPriority::fifth;
+  bool jumped = false;
+  int last_id = 0;  // debug only
 
   Target() = default;
   Target(
@@ -46,11 +46,11 @@ public:
   bool checkinit();
 
 private:
-  int armor_num_;
-  int switch_count_;
-  int update_count_;
+  int armor_num_ = 0;
+  int switch_count_ = 0;
+  int update_count_ = 0;
 
-  bool is_switch_, is_converged_;
+  bool is_switch_ = false, is_converged_ = false;
 
   tools::ExtendedKalmanFilter ekf_;
   std::chrono::steady_clock::time_point t_;

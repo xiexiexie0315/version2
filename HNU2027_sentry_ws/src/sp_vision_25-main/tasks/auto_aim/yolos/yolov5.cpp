@@ -69,6 +69,9 @@ std::list<Armor> YOLOV5::detect(const cv::Mat & raw_img, int frame_count)
     if (roi_.height == -1) {  // -1 表示该维度不裁切
       roi_.height = raw_img.rows;
     }
+    const cv::Rect bounds(0, 0, raw_img.cols, raw_img.rows);
+    if (roi_.width <= 0 || roi_.height <= 0 || (roi_ & bounds) != roi_)
+      throw std::invalid_argument("Configured ROI is outside camera image");
     bgr_img = raw_img(roi_);
   } else {
     bgr_img = raw_img;

@@ -5,9 +5,12 @@
 #include <atomic>
 #include <chrono>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <thread>
 #include <tuple>
+#include <condition_variable>
+#include <deque>
 
 #include "serial/serial.h"
 #include "tools/thread_safe_queue.hpp"
@@ -28,7 +31,7 @@ struct __attribute__((packed)) GimbalToVision
   uint16_t crc16;
 };
 
-static_assert(sizeof(GimbalToVision) <= 64);
+static_assert(sizeof(GimbalToVision) == 43, "SP feedback wire size must be 43 bytes");
 
 struct __attribute__((packed)) VisionToGimbal
 {
@@ -43,7 +46,7 @@ struct __attribute__((packed)) VisionToGimbal
   uint16_t crc16;
 };
 
-static_assert(sizeof(VisionToGimbal) <= 64);
+static_assert(sizeof(VisionToGimbal) == 29, "SP command wire size must be 29 bytes");
 
 enum class GimbalMode
 {
@@ -72,6 +75,7 @@ public:
 
   GimbalMode mode() const;
   GimbalState state() const;
+  bool feedback_fresh() const;
   std::string str(GimbalMode mode) const;
   Eigen::Quaterniond q(std::chrono::steady_clock::time_point t);
 
@@ -88,19 +92,15 @@ private:
   std::atomic<bool> quit_ = false;
   mutable std::mutex mutex_;
 
-  GimbalToVision rx_data_;
-  VisionToGimbal tx_data_;
-
+  mutable std::shared_mutex serial_mutex_;
+  std::condition_variable feedback_cv_;
   GimbalMode mode_ = GimbalMode::IDLE;
-  GimbalState state_;
-  tools::ThreadSafeQueue<std::tuple<Eigen::Quaterniond, std::chrono::steady_clock::time_point>>
-    queue_{1000};
-
-  bool read(uint8_t * buffer, size_t size);
+  GimbalState state_{};
+  std::chrono::steady_clock::time_point last_rx_{};
+  std::deque<std::pair<Eigen::Quaterniond, std::chrono::steady_clock::time_point>> samples_;
   void read_thread();
   void reconnect();
 };
 
 }  // namespace io
-
-#endif  // IO__GIMBAL_HPP
+#endif

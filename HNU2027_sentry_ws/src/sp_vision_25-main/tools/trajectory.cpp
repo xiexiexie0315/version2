@@ -8,6 +8,7 @@ constexpr double g = 9.7833;
 
 Trajectory::Trajectory(const double v0, const double d, const double h)
 {
+  if (!std::isfinite(v0) || !std::isfinite(d) || !std::isfinite(h) || v0 <= 0 || d <= 1e-6) return;
   auto a = g * d * d / (2 * v0 * v0);
   auto b = -d;
   auto c = a + h;

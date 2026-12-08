@@ -1,6 +1,7 @@
 #include "hikrobot.hpp"
 
 #include <libusb-1.0/libusb.h>
+#include <stdexcept>
 
 #include "tools/logger.hpp"
 
@@ -45,7 +46,8 @@ HikRobot::~HikRobot()
 void HikRobot::read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
 {
   CameraData data;
-  queue_.pop(data);
+  if (!queue_.pop_for(data, 500ms))
+    throw std::runtime_error("No Hikrobot image within 500ms");
 
   img = data.img;
   timestamp = data.timestamp;
@@ -100,8 +102,7 @@ void HikRobot::capture_start()
 
     capturing_ = true;
 
-    MV_FRAME_OUT raw;
-    MV_CC_PIXEL_CONVERT_PARAM cvt_param;
+    MV_FRAME_OUT raw{};
 
     while (!capture_quit_) {
       std::this_thread::sleep_for(1ms);
@@ -116,32 +117,20 @@ void HikRobot::capture_start()
       }
 
       auto timestamp = std::chrono::steady_clock::now();
-      cv::Mat img(cv::Size(raw.stFrameInfo.nWidth, raw.stFrameInfo.nHeight), CV_8U, raw.pBufAddr);
-
+      // Convert into owned BGR memory; never write a 3-channel result into the SDK's raw buffer.
+      cv::Mat img(raw.stFrameInfo.nHeight, raw.stFrameInfo.nWidth, CV_8UC3);
+      MV_CC_PIXEL_CONVERT_PARAM cvt_param{};
       cvt_param.nWidth = raw.stFrameInfo.nWidth;
       cvt_param.nHeight = raw.stFrameInfo.nHeight;
-
       cvt_param.pSrcData = raw.pBufAddr;
       cvt_param.nSrcDataLen = raw.stFrameInfo.nFrameLen;
       cvt_param.enSrcPixelType = raw.stFrameInfo.enPixelType;
-
       cvt_param.pDstBuffer = img.data;
       cvt_param.nDstBufferSize = img.total() * img.elemSize();
       cvt_param.enDstPixelType = PixelType_Gvsp_BGR8_Packed;
-
-      // ret = MV_CC_ConvertPixelType(handle_, &cvt_param);
-      const auto & frame_info = raw.stFrameInfo;
-      auto pixel_type = frame_info.enPixelType;
-      cv::Mat dst_image;
-      const static std::unordered_map<MvGvspPixelType, cv::ColorConversionCodes> type_map = {
-        {PixelType_Gvsp_BayerGR8, cv::COLOR_BayerGR2RGB},
-        {PixelType_Gvsp_BayerRG8, cv::COLOR_BayerRG2RGB},
-        {PixelType_Gvsp_BayerGB8, cv::COLOR_BayerGB2RGB},
-        {PixelType_Gvsp_BayerBG8, cv::COLOR_BayerBG2RGB}};
-      cv::cvtColor(img, dst_image, type_map.at(pixel_type));
-      img = dst_image;
-
-      queue_.push({img, timestamp});
+      const auto convert_ret = MV_CC_ConvertPixelType(handle_, &cvt_param);
+      if (convert_ret == MV_OK) queue_.push({img, timestamp});
+      else tools::logger()->warn("MV_CC_ConvertPixelType failed: {:#x}", convert_ret);
 
       ret = MV_CC_FreeImageBuffer(handle_, &raw);
       if (ret != MV_OK) {
@@ -160,25 +149,13 @@ void HikRobot::capture_stop()
   capture_quit_ = true;
   if (capture_thread_.joinable()) capture_thread_.join();
 
-  unsigned int ret;
+  if (!handle_) return;
+  // Attempt every cleanup step, including after a partial capture_start failure.
+  MV_CC_StopGrabbing(handle_);
+  MV_CC_CloseDevice(handle_);
+  MV_CC_DestroyHandle(handle_);
+  handle_ = nullptr;
 
-  ret = MV_CC_StopGrabbing(handle_);
-  if (ret != MV_OK) {
-    tools::logger()->warn("MV_CC_StopGrabbing failed: {:#x}", ret);
-    return;
-  }
-
-  ret = MV_CC_CloseDevice(handle_);
-  if (ret != MV_OK) {
-    tools::logger()->warn("MV_CC_CloseDevice failed: {:#x}", ret);
-    return;
-  }
-
-  ret = MV_CC_DestroyHandle(handle_);
-  if (ret != MV_OK) {
-    tools::logger()->warn("MV_CC_DestroyHandle failed: {:#x}", ret);
-    return;
-  }
 }
 
 void HikRobot::set_float_value(const std::string & name, double value)

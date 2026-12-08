@@ -26,6 +26,12 @@ Tracker::Tracker(const std::string & config_path, Solver & solver)
 }
 
 std::string Tracker::state() const { return state_; }
+void Tracker::reset()
+{
+  state_ = "lost";
+  detect_count_ = temp_lost_count_ = 0;
+  last_timestamp_ = std::chrono::steady_clock::now();
+}
 
 std::list<Target> Tracker::track(
   std::list<Armor> & armors, std::chrono::steady_clock::time_point t, bool use_enemy_color)
@@ -34,12 +40,13 @@ std::list<Target> Tracker::track(
   last_timestamp_ = t;
 
   // 时间间隔过长，说明可能发生了相机离线
-  if (state_ != "lost" && dt > 0.1) {
+  if (state_ != "lost" && (dt <= 0 || dt > 0.1)) {
     tools::logger()->warn("[Tracker] Large dt: {:.3f}s", dt);
     state_ = "lost";
   }
   // 过滤掉非我方装甲板
-  armors.remove_if([&](const auto_aim::Armor & a) { return a.color != enemy_color_; });
+  if (use_enemy_color)
+    armors.remove_if([&](const auto_aim::Armor & a) { return a.color != enemy_color_; });
 
   // 过滤前哨站顶部装甲板
   // armors.remove_if([this](const auto_aim::Armor & a) {
@@ -50,9 +57,9 @@ std::list<Target> Tracker::track(
 
   // 优先选择靠近图像中心的装甲板
   armors.sort([](const Armor & a, const Armor & b) {
-    cv::Point2f img_center(1440 / 2, 1080 / 2);  // TODO
-    auto distance_1 = cv::norm(a.center - img_center);
-    auto distance_2 = cv::norm(b.center - img_center);
+    cv::Point2f img_center(0.5f, 0.5f);
+    auto distance_1 = cv::norm(a.center_norm - img_center);
+    auto distance_2 = cv::norm(b.center_norm - img_center);
     return distance_1 < distance_2;
   });
 
@@ -77,6 +84,8 @@ std::list<Target> Tracker::track(
     state_ = "lost";
     return {};
   }
+
+  if (state_ == "lost") return {};
 
   // 收敛效果检测：
   if (
