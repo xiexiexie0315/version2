@@ -11,16 +11,13 @@ add_library(auto_aim OBJECT
     classifier.cpp 
     detector.cpp
     solver.cpp
-    aimer.cpp
     target.cpp
     tracker.cpp
     voter.cpp
-    shooter.cpp
     yolo.cpp
     yolos/yolov5.cpp
     yolos/yolov8.cpp
     yolos/yolo11.cpp
-    multithread/commandgener.cpp
     multithread/mt_detector.cpp
     planner/planner.cpp
 )
