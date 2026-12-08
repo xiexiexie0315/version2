@@ -694,7 +694,25 @@ pb2025_sentry_behavior_server:
       enabled: true
       use_tunnel: true
       tunnel_id: own_tunnel
-      goal: -1.2;3.5;0.0
+      # RMUL 2027 map poses: x [m]; y [m]; yaw [rad].
+      # Central capture-zone center; used after the first tunnel and on later departures.
+      goal: "0.0;0.0;0.0"
+      # Blue spawn/supply-zone center; also the simulator initial x/y/yaw.
+      supply_pose: "-4.75;3.0;0.0"
+    match_navigation:
+      game_progress: 4
+      preparation_progress: 1
+      min_remain_time: 0
+      max_remain_time: 420
+      # Initial tuning only; confirm both sets for the competition.
+      return:
+        hp_min: 200
+        ammo_min: 0  # Zero disables the ammo-low condition.
+        heat_max: 350
+      recover:
+        hp_min: 350
+        ammo_min: 0
+        heat_max: 250
     tunnel_navigation:
       speed_limit: 1.5
       posture_timeout: 20.0

@@ -1,15 +1,112 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <root BTCPP_format="4">
+  <!-- Only an observed new preparation stage resets this match's memory. -->
+  <BehaviorTree ID="reset_match_2027">
+    <ForceSuccess>
+      <Sequence>
+        <ScriptCondition code="@referee_gameStatus_received"/>
+        <IsGameStatus expected_game_progress="{preparation_progress}"
+                      min_remain_time="0" max_remain_time="2147483647"
+                      key_port="{@referee_gameStatus}"/>
+        <Script code="@match_first_departure_pending = true;
+                      @match_resupplying = false"/>
+      </Sequence>
+    </ForceSuccess>
+  </BehaviorTree>
+
+  <BehaviorTree ID="check_game_start_2027">
+    <Fallback>
+      <Sequence>
+        <ScriptCondition code="@referee_gameStatus_received"/>
+        <IsGameStatus expected_game_progress="{game_progress}"
+                      min_remain_time="{min_remain_time}" max_remain_time="{max_remain_time}"
+                      key_port="{@referee_gameStatus}"/>
+      </Sequence>
+      <ForceFailure>
+        <Sequence>
+          <SubTree ID="reset_match_2027" _autoremap="true"/>
+          <!-- Match gating changes upper-level translation only. -->
+          <PublishTwist v_x="0.0" v_y="0.0" v_yaw="0.0" duration="0"
+                        topic_name="{stop_topic}"/>
+        </Sequence>
+      </ForceFailure>
+    </Fallback>
+  </BehaviorTree>
+
+  <BehaviorTree ID="check_robot_status_2027">
+    <Fallback>
+      <Sequence>
+        <ScriptCondition code="!@match_resupplying"/>
+        <IsStatusOK hp_min="{return_hp_min}" ammo_min="{return_ammo_min}"
+                    heat_max="{return_heat_max}" key_port="{@referee_robotStatus}"/>
+      </Sequence>
+      <Sequence>
+        <ScriptCondition code="@match_resupplying"/>
+        <IsStatusOK hp_min="{recover_hp_min}" ammo_min="{recover_ammo_min}"
+                    heat_max="{recover_heat_max}" key_port="{@referee_robotStatus}"/>
+        <Script code="@match_resupplying = false"/>
+      </Sequence>
+      <ForceFailure>
+        <Sequence>
+          <Script code="@match_resupplying = true"/>
+          <Fallback>
+            <IsRfidDetected friendly_supply_zone_non_exchange="true"
+                            key_port="{@referee_rfidStatus}"/>
+            <PubNav2Goal goal="{supply_pose}" topic_name="goal_pose"/>
+          </Fallback>
+        </Sequence>
+      </ForceFailure>
+    </Fallback>
+  </BehaviorTree>
+
   <BehaviorTree ID="rmul_2027">
     <Sequence>
+      <SubTree ID="reset_match_2027" _autoremap="true"/>
       <PublishTunnelGate tunnel_id="own_tunnel" open="false" timeout="{gate_timeout}"/>
       <PublishTunnelGate tunnel_id="enemy_tunnel" open="false" timeout="{gate_timeout}"/>
-      <IfThenElse>
-        <ScriptCondition code="use_tunnel"/>
-        <SubTree ID="navigate_via_tunnel" _autoremap="true"/>
-        <AlwaysSuccess/>
-      </IfThenElse>
-      <SendNav2Goal goal="{final_goal}" action_name="navigate_to_pose"/>
+      <KeepRunningUntilFailure>
+        <ReactiveFallback>
+          <Inverter>
+            <SubTree ID="check_game_start_2027" _autoremap="true"/>
+          </Inverter>
+          <IfThenElse>
+            <ScriptCondition code="@referee_robotStatus_received &amp;&amp; @referee_rfidStatus_received"/>
+            <IfThenElse>
+              <SubTree ID="check_robot_status_2027" _autoremap="true"/>
+              <!-- A memory sequence finishes the first tunnel before rechecking health. -->
+              <IfThenElse>
+                <ScriptCondition code="@match_first_departure_pending &amp;&amp; use_tunnel"/>
+                <Sequence>
+                  <Script code="@match_first_departure_pending = false"/>
+                  <SubTree ID="navigate_via_tunnel" _autoremap="true"/>
+                </Sequence>
+                <Sequence>
+                  <Script code="@match_first_departure_pending = false"/>
+                  <PubNav2Goal goal="{final_goal}" topic_name="goal_pose"/>
+                </Sequence>
+              </IfThenElse>
+              <AlwaysSuccess/>
+            </IfThenElse>
+            <PublishTwist v_x="0.0" v_y="0.0" v_yaw="0.0" duration="0"
+                          topic_name="{stop_topic}"/>
+          </IfThenElse>
+        </ReactiveFallback>
+      </KeepRunningUntilFailure>
     </Sequence>
   </BehaviorTree>
+
+  <!-- Existing one-shot tunnel acceptance test, without referee simulation. -->
+<BehaviorTree ID="navigate_once_2027">
+    <Sequence>
+      <PublishTunnelGate tunnel_id="own_tunnel" open="false" timeout="{gate_timeout}" />
+      <PublishTunnelGate tunnel_id="enemy_tunnel" open="false" timeout="{gate_timeout}" />
+      <IfThenElse>
+        <ScriptCondition code="use_tunnel" />
+        <SubTree ID="navigate_via_tunnel" _autoremap="true" />
+        <AlwaysSuccess />
+      </IfThenElse>
+      <SendNav2Goal goal="{final_goal}" action_name="navigate_to_pose" />
+    </Sequence>
+  </BehaviorTree>
+
 </root>

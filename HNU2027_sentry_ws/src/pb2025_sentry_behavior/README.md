@@ -164,10 +164,105 @@ Parameters:
 如果机器人的 HP、热量和弹药量都在预期范围内，则返回 `SUCCESS`，否则返回 `FAILURE`。
 
 
+## RMUL 2027 固定点位比赛树
+
+比赛入口为 `rmul_2027`，树持续运行直到失败或客户端取消。所有比赛选择均写在
+`behavior_trees/rmul_2027.xml`，服务器只订阅消息、初始化全局黑板和下发参数。
+沿用原 PB 的 `IsGameStatus`、`IsStatusOK`、`IsRfidDetected` 和 `PubNav2Goal`；
+不新增取消导航节点，不修改裁判模拟发布程序或下位机姿态控制。
+
+- 比赛未进行时不发布导航目标，向原导航平移输入发布零速度。已有 Nav2 目标不会因停止发布而自动取消；
+  这保持原 PB 的发布方式，并不承诺比赛结束时已经取消所有旧导航任务。
+- 首次正常出发执行已有过洞子树；开始前记为已使用。穿越失败退回成功后仍算用过，后续全部普通导航。
+- 过洞进行期间不被低血量、缺弹或热量变化改派补给；出洞或退回、恢复普通姿态后，下一轮再检查自身状态。
+- 机构、退回、地图确认失败直接结束任务，不被持续循环强制变成成功。
+- 普通往返发布中央点或补给点；补给 RFID 确认进入后不再发布补给目标，等待恢复。
+  旧导航仍可继续走到区内固定点，因此补给目标必须放在补给区内部。
+- 回补给条件与恢复条件分别设置；已经进入补给流程时，必须满足恢复条件才再次去中央。
+- 未收到机器人状态或 RFID 时先等待，不把消息缺失当成低血量。
+- 比赛记忆保存在全局黑板：`match_first_departure_pending`、`match_resupplying`。
+  重新发送执行命令不重置；观察到新的准备阶段才重置。
+  服务进程重启不保留这些内存值，不能把程序重启当作同场比赛的可靠续跑。
+- 洞内取消或比赛阶段变化时不自动展开，也不自动接普通目标。
+  不设置过洞未完成的跨任务锁定；取消或失败后重新发送任务可继续按比赛状态和自身状态选路，
+  已使用的首次过洞机会不会恢复，后续使用普通导航。
+
+参数仍集中在统一 `config/simulation/nav2_params.yaml` 的行为服务器段：
+
+~~~yaml
+navigation_task:
+  enabled: true
+  use_tunnel: true
+  tunnel_id: own_tunnel
+  goal: "0.0;0.0;0.0"          # 中央抢占区中心 x;y;yaw
+  supply_pose: "-4.75;3.0;0.0"  # 蓝色出生／补给区中心，也是仿真初始平面位姿
+match_navigation:
+  game_progress: 4
+  preparation_progress: 1
+  min_remain_time: 0
+  max_remain_time: 420
+  return:
+    hp_min: 200
+    ammo_min: 0
+    heat_max: 350
+  recover:
+    hp_min: 350
+    ammo_min: 0
+    heat_max: 250
+~~~
+
+当前按 RMUL 2027 三维场地与配套 map 的坐标，中央抢占点设为 (0.0, 0.0)，
+蓝色出生／补给区中心设为 (-4.75, 3.0)，两个点的 yaw 均为 0 rad。
+仿真器 `config/gz_world.yaml` 的出生 x/y/yaw 与补给点同步；z 保持模型原接地高度。
+这只设置 Gazebo 出生位置和行为树目标，不会自动发布定位初始位姿；RViz 初始化定位时，
+应把机器人放在同一蓝色中心位置，初始朝向沿 map 的 +X。补给 RFID 仍需由裁判数据确认。
+如果清空必需点位，服务器仍会拒绝任务，防止误用空坐标。
+两组状态数值是待审核初值，不是已确认比赛策略；`ammo_min: 0` 表示不因缺弹触发。
+应满足恢复血量、弹量不低于回补给阈值，恢复热量不高于回补给阈值。
+中央 RFID 不承担到点判定，普通导航继续使用 Nav2 自己的到点逻辑。
+
+标定当前 map 下的两个固定点：
+
+1. 固定当前地图和定位启动参数，先初始化定位，确认 RViz 中机器人与墙体、洞口吻合。
+   `map` 是导航地图坐标，不直接抄 Gazebo 世界坐标或旧 PB 点位。
+2. 在 RViz 设置 Fixed Frame 为 `map`。添加内置 `Publish Point` 工具，
+   将工具 Topic 明确设为 `/hnu2027_sentry/clicked_point`。
+3. 在另一个终端加载 ROS 和工作空间，执行：
+
+   ~~~bash
+   ros2 topic echo /hnu2027_sentry/clicked_point
+   ~~~
+
+   用 Publish Point 点击中央驻守点、补给区内点，记录 `point.x`、`point.y`。
+   这个工具只发布选点，不发送导航目标。朝向先填 `0.0`，当前全向导航不依靠固定 yaw 到点。
+4. 分别填入 `navigation_task.goal: "x;y;0.0"` 与 `supply_pose: "x;y;0.0"`。
+   选的是导航参考点的目标位置，需要给整车碰撞轮廓及到点容差留余量；
+   补给点还需到位后用实际 `referee/rfid_status` 验证处于己方补给区。
+5. 更新安装配置并重启导航，先单独验证两个点均可达、补给 RFID 正确，再执行比赛树。
+   地图原点或方向改变后重新标定；仅定位初值修正不应随意改地图点位。
+   若地图原点或方向改变，还需同步核对洞前/洞后点、洞道开关区域及洞顶过滤区域，不能只改两个目标点。
+
+~~~bash
+ros2 action send_goal /hnu2027_sentry/pb2025_sentry_behavior \
+  btcpp_ros2_interfaces/action/ExecuteTree \
+  "{target_tree: rmul_2027, payload: ''}" --feedback
+~~~
+
+### 单次过洞验收入口
+
+`navigate_once_2027` 保留原一次性流程，仅需设置已标定的 `navigation_task.goal`，
+不依赖裁判消息，执行完返回成功或失败。用于分别测试机构与过洞，不重置比赛记忆。
+
+~~~bash
+ros2 action send_goal /hnu2027_sentry/pb2025_sentry_behavior \
+  btcpp_ros2_interfaces/action/ExecuteTree \
+  "{target_tree: navigate_once_2027, payload: ''}" --feedback
+~~~
+
 ## RMUL 2027 仿真过洞任务
 
 当前新增任务沿用原行为服务器、插件注册和 NavigateToPose 单点导航链路。
-上层任务归档在 behavior_trees/rmul_2027.xml，过洞子树在
+单次验收入口归档在 behavior_trees/rmul_2027.xml，过洞子树在
 behavior_trees/navigate_via_tunnel.xml；Nav2 内部过洞导航树归档在导航
 bringup 包的 behavior_trees/navigate_to_pose_tunnel.xml。
 
@@ -180,7 +275,7 @@ ros2 launch pb2025_nav_bringup rm_navigation_simulation_launch.py use_behavior_t
 仿真器仍需按原方式运行。行为服务器与客户端从导航入口传入的同一份
 config/simulation/nav2_params.yaml 读取各自参数段，支持原命名空间和仿真时钟。
 navigation_task.use_tunnel 选择过洞或普通路线，tunnel_id 选择 own_tunnel /
-enemy_tunnel，goal 为最终目标。测试客户端 repeat=false，执行完毕不自动重发。
+enemy_tunnel，goal 为最终目标。客户端 repeat=false；比赛入口持续运行，单次验收入口执行完毕不自动重发。
 只启动服务器等待外部决策下发任务时，设置 start_default_client:=false。
 行为包独立启动的默认参数仍供原有任务使用；2027 仿真任务需传入统一导航参数。
 
@@ -200,11 +295,11 @@ enemy_tunnel，goal 为最终目标。测试客户端 repeat=false，执行完�
 任务取消或导航被取消均不启动退回或绕行，不自动展开。
 机构已接收的姿态请求由仿真底座继续执行；取消不会发送普通姿态或中途保持指令。
 
-过洞 Nav2 树复用原规划、重规划、跟踪和清图恢复，去掉独立 BackUp，
+过洞 Nav2 树保留规划失败清图重试一次、正常重规划和跟踪；跟踪失败直接上报，不进行整体重试或独立 BackUp，
 避免其独立速度绕过控制器限速；IsPathInRegion 阻止规划器在穿越阶段绕出洞道范围。
 该条件属于 Nav2 BT3 插件，与上层行为包的 BT4 插件分别构建、加载。
 路径活动范围归属 bt_navigator.IsPathInRegion，入口/出口点归属行为服务器参数。
-当前点位适用于默认 RMUL 2027 仿真地图、默认方向；反向通过需要交换入口与出口配置。
+现有洞前/洞后点仍为默认仿真方向的配置；中央与补给目标已按当前场地中心填写，换图或反向过洞需单独核对点位与入口、出口配置。
 等待点距洞道边缘保留机器人半径和原导航目标容差余量。
 
 验证包含真实行为服务器/XML 的流程测试、真实 Nav2 导航器加载两层导航树的测试，

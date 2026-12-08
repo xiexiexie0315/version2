@@ -267,6 +267,7 @@ def test_workflow(case):
     params["tick_frequency"] = 50
     params["groot2_port"] = 1787
     params["navigation_task"]["use_tunnel"] = case != "bypass"
+    params["navigation_task"]["goal"] = "-1.2;3.5;0.0"
     params["tunnel_navigation"]["posture_timeout"] = 1.0
     params["tunnel_navigation"]["gate_timeout"] = 0.8
     if case != "launch":
@@ -329,7 +330,7 @@ def test_workflow(case):
                 path / "server.log"
             ).read_text()
             goal = ExecuteTree.Goal()
-            goal.target_tree = "rmul_2027"
+            goal.target_tree = "navigate_once_2027"
             future = client.send_goal_async(goal)
             wait(future.done)
             handle = future.result()

@@ -105,6 +105,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_tunnel_workflow test/test_tunnel_workflow.py
     TIMEOUT 180 ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=214)
+  ament_add_pytest_test(test_match_workflow test/test_match_workflow.py
+    TIMEOUT 180 ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=215)
   set(ament_cmake_clang_format_CONFIG_FILE "${CMAKE_SOURCE_DIR}/.clang-format")
   find_package(ament_lint_auto REQUIRED)
   list(APPEND AMENT_LINT_AUTO_EXCLUDE

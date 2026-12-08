@@ -30,13 +30,17 @@
 namespace pb2025_sentry_behavior
 {
 
-template <typename T>
+template<typename T>
 void SentryBehaviorServer::subscribe(
   const std::string & topic, const std::string & bb_key, const rclcpp::QoS & qos)
 {
+  globalBlackboard()->set(bb_key + "_received", false);
   auto sub = node()->create_subscription<T>(
     topic, qos,
-    [this, bb_key](const typename T::SharedPtr msg) { globalBlackboard()->set(bb_key, *msg); });
+    [this, bb_key](const typename T::SharedPtr msg) {
+      globalBlackboard()->set(bb_key, *msg);
+      globalBlackboard()->set(bb_key + "_received", true);
+    });
   subscriptions_.push_back(sub);
 }
 
@@ -50,6 +54,19 @@ SentryBehaviorServer::SentryBehaviorServer(const rclcpp::NodeOptions & options)
   node()->declare_parameter("navigation_task.use_tunnel", true);
   node()->declare_parameter("navigation_task.tunnel_id", "own_tunnel");
   node()->declare_parameter("navigation_task.goal", "");
+  node()->declare_parameter("navigation_task.supply_pose", "");
+  node()->declare_parameter("match_navigation.game_progress", 4);
+  node()->declare_parameter("match_navigation.preparation_progress", 1);
+  node()->declare_parameter("match_navigation.min_remain_time", 0);
+  node()->declare_parameter("match_navigation.max_remain_time", 420);
+  node()->declare_parameter("match_navigation.return.hp_min", 200);
+  node()->declare_parameter("match_navigation.return.ammo_min", 0);
+  node()->declare_parameter("match_navigation.return.heat_max", 350);
+  node()->declare_parameter("match_navigation.recover.hp_min", 350);
+  node()->declare_parameter("match_navigation.recover.ammo_min", 0);
+  node()->declare_parameter("match_navigation.recover.heat_max", 250);
+  globalBlackboard()->set("match_first_departure_pending", true);
+  globalBlackboard()->set("match_resupplying", false);
   node()->declare_parameter("tunnel_navigation.speed_limit", 0.3);
   node()->declare_parameter("tunnel_navigation.posture_timeout", 20.0);
   node()->declare_parameter("tunnel_navigation.gate_timeout", 5.0);
@@ -87,7 +104,7 @@ SentryBehaviorServer::SentryBehaviorServer(const rclcpp::NodeOptions & options)
     "global_costmap/costmap", "nav_globalCostmap", costmap_qos);
 }
 
-SentryBehaviorServer::~SentryBehaviorServer() { joinExecutionThread(); }
+SentryBehaviorServer::~SentryBehaviorServer() {joinExecutionThread();}
 
 bool SentryBehaviorServer::onGoalReceived(
   const std::string & tree_name, const std::string & payload)
@@ -95,8 +112,18 @@ bool SentryBehaviorServer::onGoalReceived(
   RCLCPP_INFO(
     node()->get_logger(), "onGoalReceived with tree name '%s' with payload '%s'", tree_name.c_str(),
     payload.c_str());
-  if (tree_name == "rmul_2027") {
+  if (tree_name == "rmul_2027" || tree_name == "navigate_once_2027") {
     const auto id = node()->get_parameter("navigation_task.tunnel_id").as_string();
+    if (node()->get_parameter("navigation_task.goal").as_string().empty() ||
+      (tree_name == "rmul_2027" &&
+      node()->get_parameter("navigation_task.supply_pose").as_string().empty()))
+    {
+      RCLCPP_ERROR(
+        node()->get_logger(),
+        "Set navigation_task.goal (central pose) and supply_pose for rmul_2027; "
+        "navigate_once_2027 requires goal only");
+      return false;
+    }
     return node()->get_parameter("navigation_task.enabled").as_bool() &&
            (id == "own_tunnel" || id == "enemy_tunnel");
   }
@@ -108,13 +135,33 @@ void SentryBehaviorServer::onTreeCreated(BT::Tree & tree)
   if (use_cout_logger_) {
     logger_cout_ = std::make_shared<BT::StdCoutLogger>(tree);
   }
-  if (treeName() == "rmul_2027") {
+  if (treeName() == "rmul_2027" || treeName() == "navigate_once_2027") {
     const auto blackboard = tree.rootBlackboard();
     const auto text = [this](const std::string & name) {
-      return node()->get_parameter(name).as_string();
-    };
+        return node()->get_parameter(name).as_string();
+      };
     const auto id = text("navigation_task.tunnel_id");
-    blackboard->set("use_tunnel", node()->get_parameter("navigation_task.use_tunnel").as_bool());
+    if (treeName() == "rmul_2027") {
+      blackboard->set(
+        "supply_pose",
+        BT::convertFromString<geometry_msgs::msg::PoseStamped>(
+          text("navigation_task.supply_pose")));
+      for (const auto & key : {
+          "game_progress", "preparation_progress", "min_remain_time", "max_remain_time"})
+      {
+        blackboard->set(
+          key, node()->get_parameter(std::string("match_navigation.") + key).as_int());
+      }
+      for (const auto & phase : {"return", "recover"}) {
+        for (const auto & key : {"hp_min", "ammo_min", "heat_max"}) {
+          blackboard->set(
+            std::string(phase) + "_" + key,
+            node()->get_parameter(std::string("match_navigation.") + phase + "." + key).as_int());
+        }
+      }
+    }
+    blackboard->set(
+      "use_tunnel", node()->get_parameter("navigation_task.use_tunnel").as_bool());
     blackboard->set("tunnel_id", id);
     blackboard->set(
       "final_goal",
@@ -125,7 +172,7 @@ void SentryBehaviorServer::onTreeCreated(BT::Tree & tree)
       }
       blackboard->set(
         key, BT::convertFromString<geometry_msgs::msg::PoseStamped>(
-               text("tunnel_navigation." + id + "." + key)));
+          text("tunnel_navigation." + id + "." + key)));
     }
     for (const auto & key : {"speed_limit", "posture_timeout", "gate_timeout"}) {
       blackboard->set(
@@ -150,13 +197,13 @@ std::optional<std::string> SentryBehaviorServer::onTreeExecutionCompleted(
   RCLCPP_INFO(
     node()->get_logger(), "onTreeExecutionCompleted with status=%d (canceled=%d) after %d ticks",
     static_cast<int>(status), was_cancelled, tick_count_);
-  if (treeName() == "rmul_2027") {
+  if (treeName() == "rmul_2027" || treeName() == "navigate_once_2027") {
     stop_pub_->publish(geometry_msgs::msg::Twist());
   }
   logger_cout_.reset();
   std::string result = treeName() +
-                       " tree completed with status=" + std::to_string(static_cast<int>(status)) +
-                       " after " + std::to_string(tick_count_) + " ticks";
+    " tree completed with status=" + std::to_string(static_cast<int>(status)) +
+    " after " + std::to_string(tick_count_) + " ticks";
   return result;
 }
 
