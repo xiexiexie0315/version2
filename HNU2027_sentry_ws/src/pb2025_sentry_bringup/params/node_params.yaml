@@ -2,6 +2,7 @@ standard_robot_pp_ros2:
   ros__parameters:
     device_name: /dev/ttyACM0
     baud_rate: 115200
+    cmd_vel_timeout: 0.3
     flow_control: none
     parity: none
     stop_bits: "1"
@@ -13,7 +14,7 @@ joint_state_publisher:
   ros__parameters:
     use_sim_time: False
     rate: 200
-    source_list: ["serial/gimbal_joint_state"]
+    source_list: ["serial/gimbal_joint_state", "serial/chassis_joint_state"]
     offset_timestamp: 0.0
 
 robot_state_publisher:
@@ -263,6 +264,7 @@ fake_vel_transform:
     input_cmd_vel_topic: "cmd_vel_nav2_result"
     output_cmd_vel_topic: "cmd_vel"
     cmd_spin_topic: "cmd_spin"
+    cmd_vel_timeout: 0.3
     init_spin_speed: 0.0
 
 small_gicp_relocalization:

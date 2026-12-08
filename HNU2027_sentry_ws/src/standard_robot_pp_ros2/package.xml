@@ -24,6 +24,7 @@
   <depend>std_srvs</depend>
   <depend>example_interfaces</depend>
   <depend>pb_rm_interfaces</depend>
+  <depend>rmoss_interfaces</depend>
   <depend>auto_aim_interfaces</depend>
 
   <exec_depend>launch_ros</exec_depend>
@@ -32,6 +33,8 @@
   <exec_depend>joint_state_publisher</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
 
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>rclpy</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
   <test_depend>ament_cmake_clang_format</test_depend>

@@ -99,6 +99,31 @@ def test_stop_replaces_synchronized_velocity_cache():
         for _ in range(20):
             pump()
         assert samples and all(abs(x) < 1e-6 for x in samples), samples
+        # A nonzero command must expire even when synchronized inputs keep arriving.
+        samples.clear()
+        end = time.monotonic() + 2
+        while time.monotonic() < end and not any(abs(x - 0.4) < 1e-5 for x in samples):
+            pump(0.4)
+        assert any(abs(x - 0.4) < 1e-5 for x in samples)
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end:
+            pump()
+        samples.clear()
+        for _ in range(8):
+            pump()
+        assert samples and all(abs(x) < 1e-6 for x in samples), samples
+        # The wall timer also clears velocity when no synchronized inputs arrive.
+        end = time.monotonic() + 2
+        while time.monotonic() < end and not any(abs(x - 0.4) < 1e-5 for x in samples):
+            pump(0.4)
+        assert any(abs(x - 0.4) < 1e-5 for x in samples)
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end:
+            rclpy.spin_once(node, timeout_sec=0.025)
+        samples.clear()
+        for _ in range(8):
+            rclpy.spin_once(node, timeout_sec=0.025)
+        assert samples and all(abs(x) < 1e-6 for x in samples), samples
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGINT)

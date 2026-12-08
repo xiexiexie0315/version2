@@ -14,7 +14,9 @@
 
 #include "standard_robot_pp_ros2/standard_robot_pp_ros2.hpp"
 
+#include <cmath>
 #include <memory>
+#include <stdexcept>
 
 #include "standard_robot_pp_ros2/crc8_crc16.hpp"
 #include "standard_robot_pp_ros2/packet_typedef.hpp"
@@ -36,6 +38,7 @@ StandardRobotPpRos2Node::StandardRobotPpRos2Node(const rclcpp::NodeOptions & opt
 {
   RCLCPP_INFO(get_logger(), "Start StandardRobotPpRos2Node!");
 
+  send_robot_cmd_data_.data.posture.command = POSTURE_NO_REQUEST;
   getParams();
   createPublisher();
   createSubscription();
@@ -77,6 +80,10 @@ StandardRobotPpRos2Node::~StandardRobotPpRos2Node()
 
 void StandardRobotPpRos2Node::createPublisher()
 {
+  posture_state_pub_ = this->create_publisher<rmoss_interfaces::msg::PostureState>(
+    "robot_base/posture_state", rclcpp::QoS(1).reliable().transient_local());
+  chassis_joint_state_pub_ = this->create_publisher<sensor_msgs::msg::JointState>(
+    "serial/chassis_joint_state", 10);
   imu_pub_ = this->create_publisher<sensor_msgs::msg::Imu>("serial/imu", 10);
   robot_state_info_pub_ =
     this->create_publisher<pb_rm_interfaces::msg::RobotStateInfo>("serial/robot_state_info", 10);
@@ -108,6 +115,9 @@ void StandardRobotPpRos2Node::createNewDebugPublisher(const std::string & name)
 
 void StandardRobotPpRos2Node::createSubscription()
 {
+  posture_cmd_sub_ = this->create_subscription<rmoss_interfaces::msg::PostureCmd>(
+    "robot_base/posture_cmd", 10,
+    std::bind(&StandardRobotPpRos2Node::cmdPostureCallback, this, std::placeholders::_1));
   cmd_vel_sub_ = this->create_subscription<geometry_msgs::msg::Twist>(
     "cmd_vel", 10,
     std::bind(&StandardRobotPpRos2Node::cmdVelCallback, this, std::placeholders::_1));
@@ -207,6 +217,10 @@ void StandardRobotPpRos2Node::getParams()
   record_rosbag_ = declare_parameter("record_rosbag", false);
   set_detector_color_ = declare_parameter("set_detector_color", false);
   debug_ = declare_parameter("debug", false);
+  cmd_vel_timeout_ = declare_parameter("cmd_vel_timeout", 0.3);
+  if (!std::isfinite(cmd_vel_timeout_) || cmd_vel_timeout_ <= 0.0) {
+    throw std::invalid_argument("cmd_vel_timeout must be positive");
+  }
 }
 
 /********************************************************/
@@ -458,6 +472,13 @@ void StandardRobotPpRos2Node::publishImuData(ReceiveImuData & imu_data)
 
 void StandardRobotPpRos2Node::publishRobotInfo(ReceiveRobotInfoData & robot_info)
 {
+  rmoss_interfaces::msg::PostureState posture;
+  posture.stamp = now();
+  posture.tid = robot_info.data.posture.tid;
+  posture.state = robot_info.data.posture.state;
+  posture.error_code = robot_info.data.posture.error_code;
+  posture_state_pub_->publish(posture);
+
   pb_rm_interfaces::msg::RobotStateInfo msg;
 
   msg.header.stamp.sec = robot_info.time_stamp / 1000;
@@ -554,6 +575,12 @@ void StandardRobotPpRos2Node::publishRobotMotion(ReceiveRobotMotionData & robot_
   msg.angular.z = robot_motion.data.speed_vector.wz;
 
   robot_motion_pub_->publish(msg);
+
+  sensor_msgs::msg::JointState joint_msg;
+  joint_msg.header.stamp = now();
+  joint_msg.name = {"big_yaw"};
+  joint_msg.position = {robot_motion.data.big_yaw};
+  chassis_joint_state_pub_->publish(joint_msg);
 }
 
 void StandardRobotPpRos2Node::publishGroundRobotPosition(
@@ -692,6 +719,11 @@ void StandardRobotPpRos2Node::sendData()
       {
         const std::lock_guard<std::mutex> lock(robot_command_mutex_);
         command = send_robot_cmd_data_;
+        if (std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - last_cmd_vel_time_).count() > cmd_vel_timeout_)
+        {
+          command.data.speed_vector = {};
+        }
       }
       command.frame_header = {SOF_SEND, sizeof(SendRobotCmdData) - 6, ID_ROBOT_CMD, 0};
       crc8::append_CRC8_check_sum(reinterpret_cast<uint8_t *>(&command), sizeof(HeaderFrame));
@@ -706,11 +738,24 @@ void StandardRobotPpRos2Node::sendData()
   }
 }
 
+void StandardRobotPpRos2Node::cmdPostureCallback(
+  const rmoss_interfaces::msg::PostureCmd::SharedPtr msg)
+{
+  if (msg->command != msg->NORMAL && msg->command != msg->TUNNEL) {
+    RCLCPP_WARN(get_logger(), "Unsupported posture command: %u", msg->command);
+    return;
+  }
+  const std::lock_guard<std::mutex> lock(robot_command_mutex_);
+  send_robot_cmd_data_.data.posture.tid = msg->tid;
+  send_robot_cmd_data_.data.posture.command = msg->command;
+}
+
 void StandardRobotPpRos2Node::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg)
 {
   const std::lock_guard<std::mutex> lock(robot_command_mutex_);
-  send_robot_cmd_data_.data.speed_vector.vx = msg->linear.y;
-  send_robot_cmd_data_.data.speed_vector.vy = -msg->linear.x;
+  last_cmd_vel_time_ = std::chrono::steady_clock::now();
+  send_robot_cmd_data_.data.speed_vector.vx = msg->linear.x;
+  send_robot_cmd_data_.data.speed_vector.vy = msg->linear.y;
   send_robot_cmd_data_.data.speed_vector.wz = msg->angular.z;
 }
 

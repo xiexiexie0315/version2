@@ -41,6 +41,7 @@ const uint8_t ID_JOINT_STATE = 0x0C;
 const uint8_t ID_BUFF = 0x0D;
 // Send
 const uint8_t ID_ROBOT_CMD = 0x01;
+const uint8_t POSTURE_NO_REQUEST = 0xFF;
 
 const uint8_t DEBUG_PACKAGE_NUM = 10;
 const uint8_t DEBUG_PACKAGE_NAME_LEN = 10;
@@ -168,6 +169,13 @@ struct ReceiveRobotInfoData
       uint8_t custom_controller : 1;
       uint8_t reserve : 3;
     } __attribute__((packed)) state;
+
+    struct
+    {
+      uint8_t tid;
+      uint8_t state;
+      uint8_t error_code;
+    } __attribute__((packed)) posture;
   } __attribute__((packed)) data;
 
   uint16_t crc;
@@ -272,6 +280,7 @@ struct ReceiveRobotMotionData
       float vy;
       float wz;
     } __attribute__((packed)) speed_vector;
+    float big_yaw;  // chassis -> upper_platform joint position, rad
   } __attribute__((packed)) data;
   uint16_t crc;
 } __attribute__((packed));
@@ -445,10 +454,20 @@ struct SendRobotCmdData
     {
       bool tracking;
     } __attribute__((packed)) tracking;
+
+    struct
+    {
+      uint8_t tid;
+      uint8_t command;  // 0: NORMAL, 1: TUNNEL, 0xFF: no request
+    } __attribute__((packed)) posture;
   } __attribute__((packed)) data;
 
   uint16_t checksum;
 } __attribute__((packed));
+
+static_assert(sizeof(SendRobotCmdData) == 51, "RobotCmd wire size must be 51");
+static_assert(sizeof(ReceiveRobotInfoData) == 16, "RobotInfo wire size must be 16");
+static_assert(sizeof(ReceiveRobotMotionData) == 26, "RobotMotion wire size must be 26");
 
 /********************************************************/
 /* template                                             */

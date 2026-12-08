@@ -14,6 +14,9 @@
 
 #include "fake_vel_transform/fake_vel_transform.hpp"
 
+#include <cmath>
+#include <stdexcept>
+
 #include "tf2/utils.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 
@@ -45,6 +48,11 @@ FakeVelTransform::FakeVelTransform(const rclcpp::NodeOptions & options)
   this->get_parameter("input_cmd_vel_topic", input_cmd_vel_topic_);
   this->get_parameter("output_cmd_vel_topic", output_cmd_vel_topic_);
   this->get_parameter("init_spin_speed", spin_speed_);
+
+  cmd_vel_timeout_ = declare_parameter("cmd_vel_timeout", 0.3);
+  if (!std::isfinite(cmd_vel_timeout_) || cmd_vel_timeout_ <= 0.0) {
+    throw std::invalid_argument("cmd_vel_timeout must be positive");
+  }
 
   tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
 
@@ -79,11 +87,13 @@ FakeVelTransform::FakeVelTransform(const rclcpp::NodeOptions & options)
 
 void FakeVelTransform::cmdSpinCallback(const example_interfaces::msg::Float32::SharedPtr msg)
 {
+  std::lock_guard<std::mutex> lock(cmd_vel_mutex_);
   spin_speed_ = msg->data;
 }
 
 void FakeVelTransform::odometryCallback(const nav_msgs::msg::Odometry::ConstSharedPtr & msg)
 {
+  std::lock_guard<std::mutex> lock(cmd_vel_mutex_);
   // NOTE: Haven't synced with local_plan
   if ((rclcpp::Clock().now() - last_controller_activate_time_).seconds() > CONTROLLER_TIMEOUT) {
     current_robot_base_angle_ = tf2::getYaw(msg->pose.pose.orientation);
@@ -96,6 +106,7 @@ void FakeVelTransform::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr
   const bool is_zero_vel = std::abs(msg->linear.x) < EPSILON && std::abs(msg->linear.y) < EPSILON &&
                            std::abs(msg->angular.z) < EPSILON;
   latest_cmd_vel_ = msg;
+  last_cmd_vel_time_ = std::chrono::steady_clock::now();
   if (
     is_zero_vel ||
     (rclcpp::Clock().now() - last_controller_activate_time_).seconds() > CONTROLLER_TIMEOUT) {
@@ -107,6 +118,7 @@ void FakeVelTransform::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr
 
 void FakeVelTransform::localPlanCallback(const nav_msgs::msg::Path::ConstSharedPtr & /*msg*/)
 {
+  std::lock_guard<std::mutex> lock(cmd_vel_mutex_);
   // Consider nav2_controller_server is activated when receiving local_plan
   last_controller_activate_time_ = rclcpp::Clock().now();
 }
@@ -122,6 +134,11 @@ void FakeVelTransform::syncCallback(
       return;
     }
     current_cmd_vel = latest_cmd_vel_;
+    if (std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - last_cmd_vel_time_).count() > cmd_vel_timeout_)
+    {
+      current_cmd_vel = std::make_shared<geometry_msgs::msg::Twist>();
+    }
   }
 
   current_robot_base_angle_ = tf2::getYaw(odom_msg->pose.pose.orientation);
@@ -133,6 +150,14 @@ void FakeVelTransform::syncCallback(
 
 void FakeVelTransform::publishTransform()
 {
+  std::lock_guard<std::mutex> lock(cmd_vel_mutex_);
+  if (latest_cmd_vel_ && std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - last_cmd_vel_time_).count() > cmd_vel_timeout_)
+  {
+    // Expiry refers to the original Nav2 command, not odometry/path callbacks.
+    auto stopped = std::make_shared<geometry_msgs::msg::Twist>();
+    cmd_vel_chassis_pub_->publish(transformVelocity(stopped, current_robot_base_angle_));
+  }
   geometry_msgs::msg::TransformStamped t;
   t.header.stamp = this->get_clock()->now();
   t.header.frame_id = robot_base_frame_;

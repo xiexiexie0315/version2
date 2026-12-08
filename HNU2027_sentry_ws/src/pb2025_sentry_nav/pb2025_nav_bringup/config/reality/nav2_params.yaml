@@ -159,7 +159,8 @@ fake_vel_transform:
     input_cmd_vel_topic: "cmd_vel_nav2_result"
     output_cmd_vel_topic: "cmd_vel"
     cmd_spin_topic: "cmd_spin"
-    init_spin_speed: 3.14
+    cmd_vel_timeout: 0.3
+    init_spin_speed: 0.0  # Chassis spin is managed by the lower controller.
 
 small_gicp_relocalization:
   ros__parameters:

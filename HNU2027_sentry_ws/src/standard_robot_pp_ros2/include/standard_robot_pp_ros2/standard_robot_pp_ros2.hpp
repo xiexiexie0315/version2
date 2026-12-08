@@ -35,6 +35,8 @@
 #include "pb_rm_interfaces/msg/robot_state_info.hpp"
 #include "pb_rm_interfaces/msg/robot_status.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "rmoss_interfaces/msg/posture_cmd.hpp"
+#include "rmoss_interfaces/msg/posture_state.hpp"
 #include "sensor_msgs/msg/imu.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "serial_driver/serial_driver.hpp"
@@ -51,7 +53,7 @@ public:
   ~StandardRobotPpRos2Node() override;
 
 private:
-  bool is_usb_ok_;
+  bool is_usb_ok_{false};
   bool debug_;
   std::unique_ptr<IoContext> owned_ctx_;
   std::string device_name_;
@@ -78,6 +80,9 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joint_state_pub_;
   rclcpp::Publisher<pb_rm_interfaces::msg::Buff>::SharedPtr buff_pub_;
 
+  rclcpp::Publisher<rmoss_interfaces::msg::PostureState>::SharedPtr posture_state_pub_;
+  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr chassis_joint_state_pub_;
+
   // Subscribe
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_sub_;
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr cmd_gimbal_joint_sub_;
@@ -85,11 +90,15 @@ private:
   std::mutex robot_command_mutex_;
   rclcpp::Subscription<auto_aim_interfaces::msg::Target>::SharedPtr cmd_tracking_sub_;
 
+  rclcpp::Subscription<rmoss_interfaces::msg::PostureCmd>::SharedPtr posture_cmd_sub_;
+
   RobotModels robot_models_;
   std::unordered_map<std::string, rclcpp::Publisher<example_interfaces::msg::Float64>::SharedPtr>
     debug_pub_map_;
 
   SendRobotCmdData send_robot_cmd_data_{};
+  double cmd_vel_timeout_{0.3};
+  std::chrono::steady_clock::time_point last_cmd_vel_time_{};
 
   void getParams();
   void createPublisher();
@@ -112,6 +121,7 @@ private:
   void publishJointState(ReceiveJointState & data);
   void publishBuff(ReceiveBuff & data);
 
+  void cmdPostureCallback(const rmoss_interfaces::msg::PostureCmd::SharedPtr msg);
   void cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg);
   void cmdGimbalJointCallback(const sensor_msgs::msg::JointState::SharedPtr msg);
   void cmdShootCallback(const example_interfaces::msg::UInt8::SharedPtr msg);
