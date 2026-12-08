@@ -9,7 +9,8 @@
 #include <opencv2/core/eigen.hpp>
 
 #include "io/camera.hpp"
-#include "io/cboard.hpp"
+#include "io/gimbal/gimbal.hpp"
+#include <cmath>
 #include "tasks/auto_aim/solver.hpp"
 #include "tools/exiter.hpp"
 #include "tools/img_tools.hpp"
@@ -17,7 +18,11 @@
 
 const std::string keys =
   "{help h usage ? |                     | 输出命令行参数说明}"
-  "{config-path c  | configs/handeye.yaml | yaml配置文件路径 }"
+  "{config-path c  | configs/standard_mpc.yaml | yaml配置文件路径 }"
+  "{height         | | 云台坐标原点距参考平面的高度(m)，必填}"
+  "{grid-num       | 10 | 网格数量}"
+  "{grid-size      | 1.0 | 网格间距(m)}"
+  "{delay-ms       | 0 | 图像与姿态时间补偿(ms)}"
   "{d display      |                     | 显示视频流       }";
 
 // 世界坐标到像素坐标的转换
@@ -34,12 +39,21 @@ int main(int argc, char * argv[])
 
   auto config_path = cli.get<std::string>("config-path");
   auto display = cli.has("display");
-  auto yaml = YAML::LoadFile(config_path);
-  auto height = yaml["height"].as<double>();
-  auto grid_num = yaml["grid_num"].as<int>();
-  auto grid_size = yaml["grid_size"].as<double>();
-  auto delay = yaml["delay"].as<int>();
-  io::CBoard cboard(config_path);
+  if (!cli.has("height")) {
+    cli.printMessage();
+    return 1;
+  }
+  auto height = cli.get<double>("height");
+  auto grid_num = cli.get<int>("grid-num");
+  auto grid_size = cli.get<double>("grid-size");
+  auto delay = cli.get<int>("delay-ms");
+  if (!cli.check() || !std::isfinite(height) || height <= 0 || grid_num <= 0 ||
+      !std::isfinite(grid_size) || grid_size <= 0) {
+    cli.printErrors();
+    tools::logger()->error("Height, grid count and grid size must be positive");
+    return 1;
+  }
+  io::Gimbal gimbal(config_path);
   io::Camera camera(config_path);
   auto_aim::Solver solver(config_path);
 
@@ -55,7 +69,7 @@ int main(int argc, char * argv[])
   }
   while (!exiter.exit()) {
     camera.read(img, t);
-    q = cboard.imu_at(t - 1ms * delay);
+    q = gimbal.q(t - std::chrono::milliseconds(delay));
     solver.set_R_gimbal2world(q);
     cv::Mat result = img.clone();
     std::vector<cv::Point2f> projectedPoints = solver.world2pixel(points);
