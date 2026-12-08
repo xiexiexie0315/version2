@@ -863,7 +863,6 @@ void GimbalController::publish_posture_state()
 {
   if (posture_state_pub_) {
     posture_state_.stamp = node_->now();
-    posture_state_.feedback_ready = posture_feedback_ready();
     posture_state_pub_->publish(posture_state_);
   }
 }

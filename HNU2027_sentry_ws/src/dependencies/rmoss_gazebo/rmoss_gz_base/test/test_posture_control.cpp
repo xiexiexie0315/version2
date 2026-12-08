@@ -95,7 +95,7 @@ protected:
     executor_.add_node(node_);
     ASSERT_TRUE(wait([this]() {return command_->get_subscription_count() == 1;}));
     EXPECT_EQ(node_->count_subscribers("robot_base/fold_cmd"), 0u);
-    ASSERT_TRUE(wait([this]() {return state_.feedback_ready;}));
+    ASSERT_TRUE(wait([this]() {return states_ > 0;}));
   }
 
   void feedback()
@@ -284,6 +284,19 @@ TEST_F(PostureControl, FoldTimeoutKeepsSpinOffAndDoesNotUnfold)
   EXPECT_EQ(chassis_output_->last.angular.z, 0.0);
 }
 
+TEST_F(PostureControl, RequestWithMissingSensorsReportsFaultInsteadOfReady)
+{
+  createControllers();
+  refresh_big_ = false;
+  refresh_fold_ = false;
+  holdFor(0.2);
+  request(PostureCmd::TUNNEL, 1);
+  expectState(PostureState::FAULT, 1);
+  EXPECT_EQ(state_.error_code, PostureState::FEEDBACK_TIMEOUT);
+  EXPECT_EQ(chassis_output_->last.angular.z, 0.0);
+  EXPECT_EQ(fold_output_->last, 0.0);
+}
+
 TEST_F(PostureControl, LostBigYawFeedbackCannotLeaveTunnelReadyOrRestoreSpin)
 {
   createControllers();
@@ -291,7 +304,6 @@ TEST_F(PostureControl, LostBigYawFeedbackCannotLeaveTunnelReadyOrRestoreSpin)
   refresh_big_ = false;
   expectState(PostureState::FAULT, 1);
   EXPECT_EQ(state_.error_code, PostureState::FEEDBACK_TIMEOUT);
-  EXPECT_FALSE(state_.feedback_ready);
   EXPECT_EQ(chassis_output_->last.angular.z, 0.0);
   EXPECT_EQ(fold_output_->last, 0.0);
   EXPECT_EQ(fold_, kFolded);
@@ -326,7 +338,6 @@ TEST_F(PostureControl, NormalReadyVelocityTransientDoesNotStopSpinOrRestartMotio
   holdFor(0.6);
   EXPECT_EQ(state_.state, PostureState::NORMAL_READY);
   EXPECT_EQ(state_.error_code, PostureState::ERROR_NONE);
-  EXPECT_TRUE(state_.feedback_ready);
   EXPECT_EQ(fold_state_.state, FoldState::UNFOLDED);
   EXPECT_EQ(fold_state_.error_code, FoldState::ERROR_NONE);
   EXPECT_NEAR(chassis_output_->last.angular.z, 0.7, 1e-5);
@@ -373,7 +384,6 @@ TEST_F(PostureControl, PersistentNormalAngleDeviationHasItsOwnErrorAndRequiresAN
   fold_ = 0.04;
   expectState(PostureState::FAULT, 2);
   EXPECT_EQ(state_.error_code, PostureState::POSTURE_DEVIATION);
-  EXPECT_TRUE(state_.feedback_ready);
   EXPECT_EQ(fold_state_.error_code, FoldState::POSTURE_DEVIATION);
   EXPECT_EQ(chassis_output_->last.angular.z, 0.0);
   EXPECT_EQ(fold_output_->last, 0.0);
@@ -410,7 +420,6 @@ TEST_F(PostureControl, MissingFoldFeedbackAfterNormalReadyStillReportsFeedbackTi
   expectState(PostureState::FAULT, 2);
   EXPECT_EQ(state_.error_code, PostureState::FEEDBACK_TIMEOUT);
   EXPECT_EQ(fold_state_.error_code, FoldState::FEEDBACK_TIMEOUT);
-  EXPECT_FALSE(state_.feedback_ready);
   EXPECT_EQ(chassis_output_->last.angular.z, 0.0);
   refresh_fold_ = true;
   holdFor(0.2);

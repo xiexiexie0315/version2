@@ -20,4 +20,3 @@ uint8 tid
 uint8 command
 uint8 state 0
 uint8 error_code 0
-bool feedback_ready false

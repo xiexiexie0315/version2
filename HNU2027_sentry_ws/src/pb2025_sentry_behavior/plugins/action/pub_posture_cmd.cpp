@@ -65,8 +65,8 @@ bool PublishPostureCmdAction::sampleFresh(const FeedbackSample & sample)
 BT::NodeStatus PublishPostureCmdAction::readyToPublish()
 {
   const auto sample = latestFeedback(0);
-  return sampleFresh(sample) && sample.message->feedback_ready ? BT::NodeStatus::SUCCESS
-                                                               : BT::NodeStatus::RUNNING;
+  // The controller validates its sensors when accepting the request.
+  return sampleFresh(sample) ? BT::NodeStatus::SUCCESS : BT::NodeStatus::RUNNING;
 }
 
 bool PublishPostureCmdAction::setMessage(rmoss_interfaces::msg::PostureCmd & message)
@@ -96,9 +96,7 @@ BT::NodeStatus PublishPostureCmdAction::onFeedback()
   const auto expected = command_ == rmoss_interfaces::msg::PostureCmd::TUNNEL
                           ? sample.message->TUNNEL_READY
                           : sample.message->NORMAL_READY;
-  return sample.message->feedback_ready && sample.message->state == expected
-           ? BT::NodeStatus::SUCCESS
-           : BT::NodeStatus::RUNNING;
+  return sample.message->state == expected ? BT::NodeStatus::SUCCESS : BT::NodeStatus::RUNNING;
 }
 
 void PublishPostureCmdAction::onWaiting()

@@ -46,8 +46,10 @@ import yaml
         "success",
         "posture_delayed",
         "posture_wrong_command",
-        "posture_not_ready",
-        "posture_fault_no_feedback",
+        "posture_unknown",
+        "initial_no_feedback",
+        "initial_stale_feedback",
+        "posture_feedback_fault",
         "bypass",
         "cross_abort",
         "return_abort",
@@ -95,7 +97,7 @@ def test_workflow(case):
             case == "unfold_fault" and message.command == PostureCmd.NORMAL
         ):
             state = PostureState.FAULT
-        if case == "posture_fault_no_feedback":
+        if case == "posture_feedback_fault":
             state = PostureState.FAULT
         if case == "posture_delayed":
             posture_target[0] = state
@@ -161,9 +163,8 @@ def test_workflow(case):
                 events.append(("posture_ready", posture[2]))
         state = PostureState()
         state.state, state.tid, state.command = posture
-        state.feedback_ready = not (
-            state.tid and case in ("posture_not_ready", "posture_fault_no_feedback")
-        )
+        if state.tid and case == "posture_unknown":
+            state.state = PostureState.UNKNOWN
         if state.tid and case == "posture_wrong_command":
             state.command = (
                 PostureCmd.NORMAL if state.command == PostureCmd.TUNNEL else PostureCmd.TUNNEL
@@ -172,9 +173,12 @@ def test_workflow(case):
             state.FOLD_TIMEOUT if state.state == state.FAULT else state.ERROR_NONE
         )
         state.stamp = node.get_clock().now().to_msg()
-        if case == "fold_stale_stamp" and state.tid:
+        if state.tid and case == "posture_feedback_fault":
+            state.error_code = state.FEEDBACK_TIMEOUT
+        if case == "initial_stale_feedback" or (case == "fold_stale_stamp" and state.tid):
             state.stamp.sec -= 2
-        fold_pub.publish(state)
+        if case != "initial_no_feedback":
+            fold_pub.publish(state)
         with lock:
             for (which, tunnel), (opened, revision, ready, request_id, accepted) in gates.items():
                 msg = TunnelGateState()
@@ -257,6 +261,7 @@ def test_workflow(case):
     share = Path(get_package_share_directory("pb2025_nav_bringup"))
     config = yaml.safe_load((share / "config/simulation/nav2_params.yaml").read_text())
     params = config["pb2025_sentry_behavior_server"]["ros__parameters"]
+    expected_speed = params["tunnel_navigation"]["speed_limit"]
     params["use_sim_time"] = False
     params["tick_frequency"] = 50
     params["groot2_port"] = 1787
@@ -336,6 +341,8 @@ def test_workflow(case):
                     wait(lambda: any(e[0] == "posture" for e in events))
                 else:
                     wait(lambda: any(e[0] == "gate" and e[3] for e in events))
+                    # Observe the preceding limit before canceling and destroying its publisher.
+                    wait(lambda: bool(limits))
                 cancellation = handle.cancel_goal_async()
                 wait(cancellation.done)
             wait(result.done)
@@ -351,11 +358,13 @@ def test_workflow(case):
             commands = [e[1] for e in events if e[0] == "posture"]
             if case == "gate_missing_subscriber":
                 assert commands == [] and navigation == [] and limits == []
+            elif case in ("initial_no_feedback", "initial_stale_feedback"):
+                assert commands == [] and len(navigation) == 1 and limits == []
             elif case == "cancel_fold":
                 assert commands == [PostureCmd.TUNNEL] and len(navigation) == 1 and limits == []
             elif case == "cancel_gate":
                 assert commands == [PostureCmd.TUNNEL] and len(navigation) == 1
-                assert limits == [0.3] or (len(limits) == 1 and abs(limits[0] - 0.3) < 1e-6)
+                assert limits == [expected_speed] or (len(limits) == 1 and abs(limits[0] - expected_speed) < 1e-6)
                 wait(lambda: all(not value[0] for value in gates.values()))
             elif case == "bypass":
                 assert commands == [] and len(navigation) == 1
@@ -363,8 +372,8 @@ def test_workflow(case):
             elif case == "entry_abort":
                 assert commands == [] and len(navigation) == 1
             elif case in ("fold_fault", "fold_stale_feedback", "fold_stale_stamp",
-                          "posture_wrong_command", "posture_not_ready",
-                          "posture_fault_no_feedback"):
+                          "posture_wrong_command", "posture_unknown",
+                          "posture_feedback_fault"):
                 assert commands == [PostureCmd.TUNNEL] and len(navigation) == 1
                 assert not any(e[0] == "gate" and e[3] for e in events)
             elif case in ("gate_not_applied", "gate_stale_revision", "gate_stale_request",
@@ -372,17 +381,17 @@ def test_workflow(case):
                 assert commands == [PostureCmd.TUNNEL] and len(navigation) == 1
                 assert all(not value[0] for value in gates.values())
             else:
-                assert limits and abs(limits[0] - 0.3) < 1e-6
+                assert limits and abs(limits[0] - expected_speed) < 1e-6
                 if good:
                     assert commands == [PostureCmd.TUNNEL, PostureCmd.NORMAL]
                     assert limits[-1] == 0.0
                     assert all(not value[0] for value in gates.values())
                     assert len(navigation) == (4 if case == "cross_abort" else 3)
                 elif case in ("return_abort", "cancel", "nav_canceled"):
-                    assert commands == [PostureCmd.TUNNEL] and limits[-1] == 0.3
+                    assert commands == [PostureCmd.TUNNEL] and limits[-1] == pytest.approx(expected_speed)
                 elif case == "unfold_fault":
                     assert (
-                        commands == [PostureCmd.TUNNEL, PostureCmd.NORMAL] and limits[-1] == 0.3
+                        commands == [PostureCmd.TUNNEL, PostureCmd.NORMAL] and limits[-1] == pytest.approx(expected_speed)
                     )
                 if case in ("cross_abort", "return_abort"):
                     assert abs(navigation[2].pose.pose.position.x + 3.25) < 1e-6
