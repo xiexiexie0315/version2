@@ -2,7 +2,7 @@
 #include <optional>
 #include <opencv2/opencv.hpp>
 #include "io/camera.hpp"
-#include "io/gimbal/gimbal.hpp"
+#include "io/ros2/ros_gimbal.hpp"
 #include "tasks/auto_aim/mpc_controller.hpp"
 #include "tasks/auto_aim/solver.hpp"
 #include "tasks/auto_aim/tracker.hpp"
@@ -11,7 +11,7 @@
 #include "tools/logger.hpp"
 #include "tools/recorder.hpp"
 
-int main(int argc, char * argv[])
+int run(int argc, char * argv[])
 {
   const std::string keys =
     "{help h usage ? | | 输出命令行参数说明}"
@@ -26,7 +26,7 @@ int main(int argc, char * argv[])
     auto_aim::YOLO yolo(config, false);
     auto_aim::Solver solver(config);
     auto_aim::Tracker tracker(config, solver);
-    io::Gimbal gimbal(config);
+    io::RosGimbal gimbal;
     io::Camera camera(config);
     tools::Recorder recorder;
     auto_aim::MpcController controller(config, gimbal);
@@ -63,4 +63,15 @@ int main(int argc, char * argv[])
     return 1;
   }
   return 0;
+}
+
+int main(int argc, char * argv[])
+{
+  rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
+  auto args = rclcpp::remove_ros_arguments(argc, argv);
+  std::vector<char *> pointers;
+  for (auto & arg : args) pointers.push_back(arg.data());
+  const auto result = run(static_cast<int>(pointers.size()), pointers.data());
+  rclcpp::shutdown();
+  return result;
 }

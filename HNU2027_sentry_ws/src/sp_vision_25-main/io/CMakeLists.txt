@@ -23,6 +23,14 @@ endif()
 
 target_link_libraries(io MvCameraControl usb-1.0 yaml-cpp serial)
 
+# Formal MPC entries use standpp ROS messages independently of legacy sp_msgs.
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(pb_rm_interfaces REQUIRED)
+add_library(ros_gimbal STATIC ros2/ros_gimbal.cpp)
+target_link_libraries(ros_gimbal io)
+ament_target_dependencies(ros_gimbal rclcpp pb_rm_interfaces)
+
 ################## 检查 ROS 环境 ##################
 find_package(ament_cmake QUIET)
 find_package(rclcpp QUIET)
@@ -33,7 +41,7 @@ find_package(sp_msgs QUIET)
 # 如果找不到 ROS 环境，则跳过 ROS 相关的部分
 if(NOT ament_cmake_FOUND OR NOT rclcpp_FOUND OR NOT std_msgs_FOUND OR NOT rosidl_typesupport_cpp_FOUND OR NOT sp_msgs_FOUND)
     set(SP_ROS2_AVAILABLE OFF PARENT_SCOPE)
-    message(STATUS "ROS interface preserved but disabled: requires ament_cmake, rclcpp, std_msgs, rosidl_typesupport_cpp and sp_msgs.")
+    message(STATUS "Legacy navigation ROS interface preserved but disabled: requires ament_cmake, rclcpp, std_msgs, rosidl_typesupport_cpp and sp_msgs.")
 else()
     set(SP_ROS2_AVAILABLE ON PARENT_SCOPE)
     message(STATUS "ROS2 environment found, compiling ROS2-related code.")

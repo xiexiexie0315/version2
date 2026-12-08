@@ -356,3 +356,72 @@ DPS = 单位时间射击窗口占比 \times 射频 \times 单发子弹伤害
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=TongjiSuperPower/sp_vision_25&type=date&legend=top-left&sealed_token=ifWGFqq_ElJpScxgAFKO8BboyOTUZ7UvmGX_FDb8M3EytZ2a3qOvkJARNr6wbbR79pN7ZrnfbrvQb6--vKpNWyd7zU9-cRyttkpGLJgRb34IRgg-hm7WiSvjBFqnQT07y2WkuGQbwbNO_Nc48xVMauzfDNriwu_Sy5BaifuBcxqr3SnFmj0w4meZIMfr" />
  </picture>
 </a>
+
+## HNU MPC 自瞄接入 standpp
+
+正式入口 `standard_mpc`、调试入口 `auto_aim_debug_mpc` 直接使用
+`io/ros2/ros_gimbal.hpp/.cpp` 的 RosGimbal，不增加通用接口或后端选择层。
+MpcController 直接持有 RosGimbal。海康相机仍由 SP 读取；串口仅由
+standard_robot_pp_ros2 打开，ROS 适配不读取 com_port、不打开串口。
+原 io/gimbal 与串口测试工具保留，configs/standard_mpc.yaml 的 com_port
+仅供这些独立工具使用。
+
+### 数据与时间
+
+- 订阅 serial/auto_aim（pb_rm_interfaces/msg/AutoAimData），逐项映射 SP
+  mode、q[4](wxyz)、yaw/yaw_vel、pitch/pitch_vel、bullet_speed、bullet_count。
+- 发布 cmd_auto_aim（pb_rm_interfaces/msg/AutoAimCmd），保留
+  `mode = control ? (fire ? 2 : 1) : 0` 与原六个 MPC 浮点字段。
+- 每次 send 调用发布一次，不增加适配层发送定时器、仲裁、扫描请求或消息字段。
+- 沿用当前四元数缓存、插值、模式和过期规则；不改检测、跟踪、弹道和 MPC 算法。
+- header.stamp 是 standpp 接收串口包时的 ROS 时间。回调同时采样 ROS now 和
+  steady_clock now，用消息年龄映射至 SP 的 steady_clock 时间轴，再按图像时间插值。
+  这不是 MCU 时钟同步，也不补偿相机曝光或 MCU 到主机的传输时间。
+- 正式实车使用系统时间，不使用仿真 /clock；本次不接入 Gazebo 自瞄。
+
+### 构建与运行
+
+先构建并加载包含 AutoAimData/AutoAimCmd 的主工作空间，再构建 SP：
+
+```bash
+cd /home/robomaster/version2/HNU2027_sentry_ws
+source install/setup.bash
+cmake -S src/sp_vision_25-main -B src/sp_vision_25-main/build-mpc -DCMAKE_BUILD_TYPE=Release
+cmake --build src/sp_vision_25-main/build-mpc -j2
+```
+
+先启动 standpp，再在同一 ROS domain 和 namespace 启动 SP。例如默认命名空间：
+
+```bash
+cd /home/robomaster/version2/HNU2027_sentry_ws
+source install/setup.bash
+ros2 launch standard_robot_pp_ros2 standard_robot_pp_ros2.launch.py
+```
+
+另一个终端：
+
+```bash
+cd /home/robomaster/version2/HNU2027_sentry_ws
+source install/setup.bash
+cd src/sp_vision_25-main
+./build-mpc/standard_mpc configs/standard_mpc.yaml
+# 调试入口：./build-mpc/auto_aim_debug_mpc configs/standard_mpc.yaml
+```
+
+带命名空间时两端一致，例如 SP 参数 `--ros-args -r __ns:=/sentry`。
+OpenCV 只解析去除 ROS 参数后的参数列表。新接口依赖 rclcpp/pb_rm_interfaces，
+不依赖 sp_msgs；旧同济导航接口仍保留其原有可选构建条件。
+
+### 无硬件验证
+
+加载 install/setup.bash 后：
+
+```bash
+ctest --test-dir src/sp_vision_25-main/build-mpc --output-on-failure
+```
+
+mpc_chain 验证原算法；serial_chain 保留原 SP 串口传输验证；ros_gimbal 验证
+字段/三种下发mode/带20ms消息年龄的时基转换与插值，以及现有 MPC/过期行为；
+ros_gimbal_bridge 使用实际 standpp 节点和 PTY 验证完整双向路径、CRC、namespace
+和 RosGimbal 不打开串口。这些测试不运行物理相机、电控或 Gazebo。
+C板新协议和实车延迟、姿态方向仍需硬件联调。

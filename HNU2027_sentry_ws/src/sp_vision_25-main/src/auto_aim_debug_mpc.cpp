@@ -7,7 +7,7 @@
 #include <thread>
 
 #include "io/camera.hpp"
-#include "io/gimbal/gimbal.hpp"
+#include "io/ros2/ros_gimbal.hpp"
 #include "tasks/auto_aim/mpc_controller.hpp"
 #include "tasks/auto_aim/solver.hpp"
 #include "tasks/auto_aim/tracker.hpp"
@@ -25,7 +25,7 @@ const std::string keys =
   "{help h usage ? |                        | 输出命令行参数说明}"
   "{@config-path   | configs/standard_mpc.yaml | 位置参数，yaml配置文件路径 }";
 
-int main(int argc, char * argv[])
+int run(int argc, char * argv[])
 {
   try {
   tools::Exiter exiter;
@@ -38,7 +38,7 @@ int main(int argc, char * argv[])
     return 0;
   }
 
-  io::Gimbal gimbal(config_path);
+  io::RosGimbal gimbal;
   io::Camera camera(config_path);
 
   auto_aim::YOLO yolo(config_path, true);
@@ -126,4 +126,14 @@ int main(int argc, char * argv[])
     tools::logger()->error("[Debug] Startup/runtime failure: {}", e.what());
     return 1;
   }
+}
+int main(int argc, char * argv[])
+{
+  rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
+  auto args = rclcpp::remove_ros_arguments(argc, argv);
+  std::vector<char *> pointers;
+  for (auto & arg : args) pointers.push_back(arg.data());
+  const auto result = run(static_cast<int>(pointers.size()), pointers.data());
+  rclcpp::shutdown();
+  return result;
 }

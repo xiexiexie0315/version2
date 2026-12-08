@@ -4,7 +4,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
-#include "io/gimbal/gimbal.hpp"
+#include "io/ros2/ros_gimbal.hpp"
 #include "tasks/auto_aim/planner/planner.hpp"
 #include "tools/logger.hpp"
 
@@ -18,7 +18,7 @@ struct MpcOutput
 class MpcController
 {
 public:
-  MpcController(const std::string & config, io::Gimbal & gimbal)
+  MpcController(const std::string & config, io::RosGimbal & gimbal)
   : planner_(config), gimbal_(gimbal), thread_([this] { run(); }) {}
   ~MpcController() { stop(); }
   void update(std::optional<Target> target, std::chrono::steady_clock::time_point stamp)
@@ -42,7 +42,7 @@ public:
   }
 private:
   Planner planner_;
-  io::Gimbal & gimbal_;
+  io::RosGimbal & gimbal_;
   mutable std::mutex mutex_;
   std::optional<Target> target_;
   std::chrono::steady_clock::time_point stamp_{};
