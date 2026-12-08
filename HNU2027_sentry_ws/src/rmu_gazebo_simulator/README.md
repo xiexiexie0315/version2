@@ -219,7 +219,8 @@ ros2 launch rmu_gazebo_simulator bringup_sim.launch.py
 上位机必须在请求姿态前停止导航平移，并在等待期间保持零平移输出。
 
 `robot_base/posture_state` 使用 `rmoss_interfaces/msg/PostureState`，
-包含时间戳、任务编号、请求姿态、执行阶段和故障码，不再单独传 `feedback_ready`。
+仅包含 `stamp`、`tid`、`state`、`error_code`，不回传 `command` 或 `feedback_ready`。
+当前请求姿态由控制器内部记录，继续用于重复请求判断与故障日志。
 上位机收到新鲜状态后发送新编号请求；下层负责检查传感器反馈，反馈无效时返回
 `FAULT/FEEDBACK_TIMEOUT`，只有实际到位且反馈有效才报告 READY。
 上位机依据新鲜、编号与姿态匹配的 READY/FAULT 判断结果。

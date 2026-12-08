@@ -186,7 +186,7 @@ enemy_tunnel，goal 为最终目标。测试客户端 repeat=false，执行完�
 
 使用 PublishPostureCmd、PublishTunnelGate、PublishSpeedLimit 三个动作插件。
 姿态动作向 robot_base/posture_cmd 发布 NORMAL 或 TUNNEL 请求，
-等待对应 tid、command 的新鲜 posture_state 完成反馈。
+等待对应 tid 的新鲜 posture_state，并按本次请求检查 TUNNEL_READY 或 NORMAL_READY。
 等待期间只持续发布零平移速度；小陀螺开关、大 yaw 归中和折叠由仿真云台控制器执行。
 开关动作调用已有全局、局部洞道服务，等待各自 applied_revision 生效；
 开放请求未完成时尝试关闭两侧地图中的同一洞道，再返回失败。
@@ -216,6 +216,8 @@ enemy_tunnel，goal 为最终目标。测试客户端 repeat=false，执行完�
 `PublishPostureCmd` 和 `PublishTunnelGate` 共用 `RosTopicPubFeedbackActionNode`。
 父类管理发布、反馈缓存和超时，两个子类分别判断机构状态和两张地图的生效状态。
 姿态命令使用 `robot_base/posture_cmd`，反馈使用 `robot_base/posture_state`。
+请求保留 `tid`、`command`；反馈仅包含 `stamp`、`tid`、`state`、`error_code`。
+请求类型由上位机自行记录；电机反馈有效性由下位机内部检查。
 洞道命令使用 `tunnel_gate/cmd`，全局和局部图层订阅同一命令；只有两者反馈的
 `request_id`、`applied_request_id` 都匹配本次命令且地图已生效，动作才成功。
 接口由顶层 `nav2_params.yaml` 下发，不使用单独的过洞参数文件。

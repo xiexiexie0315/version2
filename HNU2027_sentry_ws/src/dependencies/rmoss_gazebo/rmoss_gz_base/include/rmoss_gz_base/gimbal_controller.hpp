@@ -157,6 +157,7 @@ private:
   // Unified posture sequencing stays inside the gimbal controller.
   bool posture_enabled_{false};
   bool posture_command_received_{false};
+  uint8_t posture_command_{rmoss_interfaces::msg::PostureCmd::NORMAL};
   bool spin_command_pending_{false};
   bool requested_spin_{false};
   double posture_center_timeout_{0};

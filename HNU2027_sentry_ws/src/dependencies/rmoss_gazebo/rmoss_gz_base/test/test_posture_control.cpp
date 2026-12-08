@@ -484,6 +484,19 @@ TEST_F(PostureControl, LatchedPostureFaultBlocksScanUntilANewNormalRequestSuccee
   ASSERT_TRUE(wait([this]() {return std::abs(big_output_->last.yaw + 0.5) < 1e-5;}));
 }
 
+TEST_F(PostureControl, SameTidWithDifferentCommandRemainsANewPostureRequest)
+{
+  createControllers();
+  tunnel();
+  // Keep request id matching separate from the controller's internal command memory.
+  request(PostureCmd::NORMAL, 1);
+  expectState(PostureState::UNFOLDING, 1);
+  fold_ = 0.0;
+  expectState(PostureState::NORMAL_READY, 1);
+  ASSERT_TRUE(
+    wait([this]() {return std::abs(chassis_output_->last.angular.z - 0.7) < 1e-5;}));
+}
+
 }  // namespace
 
 int main(int argc, char ** argv)

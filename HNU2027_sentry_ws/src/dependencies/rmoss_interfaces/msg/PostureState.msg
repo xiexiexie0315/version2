@@ -17,6 +17,5 @@ uint8 POSTURE_DEVIATION = 7
 
 builtin_interfaces/Time stamp
 uint8 tid
-uint8 command
 uint8 state 0
 uint8 error_code 0

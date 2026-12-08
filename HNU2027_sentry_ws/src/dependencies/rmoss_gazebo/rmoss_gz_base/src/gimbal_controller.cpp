@@ -744,7 +744,7 @@ void GimbalController::posture_fault(uint8_t error_code)
     node_->get_logger(),
     "Posture fault: tid=%u command=%u error=%u fold_position=%.6f target=%.6f "
     "fold_velocity=%.6f fold_feedback_age=%.3f big_yaw_feedback_age=%.3f",
-    posture_state_.tid, posture_state_.command, error_code, fold_state_.position,
+    posture_state_.tid, posture_command_, error_code, fold_state_.position,
     fold_target_position_, fold_state_.velocity, fold_age, yaw_age);
   fold_fault(fold_error);
 }
@@ -759,13 +759,13 @@ void GimbalController::posture_cb(
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (posture_command_received_ && posture_state_.tid == message->tid &&
-      posture_state_.command == message->command)
+      posture_command_ == message->command)
     {
       return;
     }
     posture_command_received_ = true;
     posture_state_.tid = message->tid;
-    posture_state_.command = message->command;
+    posture_command_ = message->command;
     posture_state_.error_code = posture_state_.ERROR_NONE;
     posture_started_ = std::chrono::steady_clock::now();
     requested_spin_ = false;

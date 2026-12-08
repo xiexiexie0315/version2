@@ -45,7 +45,7 @@ import yaml
     [
         "success",
         "posture_delayed",
-        "posture_wrong_command",
+        "posture_wrong_ready_state",
         "posture_unknown",
         "initial_no_feedback",
         "initial_stale_feedback",
@@ -162,12 +162,13 @@ def test_workflow(case):
                 posture_ready_at[0] = 0.0
                 events.append(("posture_ready", posture[2]))
         state = PostureState()
-        state.state, state.tid, state.command = posture
+        state.state, state.tid = posture[:2]
         if state.tid and case == "posture_unknown":
             state.state = PostureState.UNKNOWN
-        if state.tid and case == "posture_wrong_command":
-            state.command = (
-                PostureCmd.NORMAL if state.command == PostureCmd.TUNNEL else PostureCmd.TUNNEL
+        if state.tid and case == "posture_wrong_ready_state":
+            state.state = (
+                PostureState.NORMAL_READY if posture[2] == PostureCmd.TUNNEL
+                else PostureState.TUNNEL_READY
             )
         state.error_code = (
             state.FOLD_TIMEOUT if state.state == state.FAULT else state.ERROR_NONE
@@ -372,7 +373,7 @@ def test_workflow(case):
             elif case == "entry_abort":
                 assert commands == [] and len(navigation) == 1
             elif case in ("fold_fault", "fold_stale_feedback", "fold_stale_stamp",
-                          "posture_wrong_command", "posture_unknown",
+                          "posture_wrong_ready_state", "posture_unknown",
                           "posture_feedback_fault"):
                 assert commands == [PostureCmd.TUNNEL] and len(navigation) == 1
                 assert not any(e[0] == "gate" and e[3] for e in events)
