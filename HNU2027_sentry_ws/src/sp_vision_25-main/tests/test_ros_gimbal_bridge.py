@@ -64,7 +64,7 @@ def test_ros_gimbal_standpp_roundtrip():
             pump()
         assert navigation, "standpp did not open the PTY"
         probe = subprocess.Popen([
-            str(root / "build-mpc/ros_gimbal_check"), "--bridge-probe",
+            os.environ.get("SP_ROS_GIMBAL_CHECK", str(root / "build-mpc/ros_gimbal_check")), "--bridge-probe",
             "--ros-args", "-r", "__ns:=/sp_bridge_check",
         ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=root)
         checked_fds = False

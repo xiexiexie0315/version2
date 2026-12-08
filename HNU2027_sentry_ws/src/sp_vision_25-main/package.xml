@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>sp_vision</name>
+  <version>0.1.0</version>
+  <description>SP MPC auto aim with Hikrobot camera and standpp ROS communication.</description>
+  <maintainer email="lihanchen2004@163.com">Lihan Chen</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>pb_rm_interfaces</depend>
+  <depend>eigen</depend>
+  <depend>libopencv-dev</depend>
+  <depend>libfmt-dev</depend>
+  <depend>libspdlog-dev</depend>
+  <depend>yaml-cpp</depend>
+  <depend>nlohmann-json-dev</depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <test_depend>python3-pytest</test_depend>
+  <test_depend>rclpy</test_depend>
+  <test_depend>standard_robot_pp_ros2</test_depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

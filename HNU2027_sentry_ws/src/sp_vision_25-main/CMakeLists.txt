@@ -75,5 +75,23 @@ if(SP_BUILD_TESTS)
   add_test(NAME ros_gimbal_bridge COMMAND ${Python3_EXECUTABLE} -m pytest
     ${PROJECT_SOURCE_DIR}/tests/test_ros_gimbal_bridge.py -q)
   set_tests_properties(ros_gimbal_bridge PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-    TIMEOUT 30 ENVIRONMENT "ROS_LOCALHOST_ONLY=1;ROS_DOMAIN_ID=219")
+    TIMEOUT 30 ENVIRONMENT "ROS_LOCALHOST_ONLY=1;ROS_DOMAIN_ID=219;SP_ROS_GIMBAL_CHECK=$<TARGET_FILE:ros_gimbal_check>")
 endif()
+
+# ROS package runtime layout: no source/build directory is needed by the launcher.
+install(TARGETS standard_mpc auto_aim_debug_mpc
+  DESTINATION lib/${PROJECT_NAME})
+set_target_properties(standard_mpc auto_aim_debug_mpc PROPERTIES
+  INSTALL_RPATH "$ORIGIN/..")
+install(DIRECTORY launch configs DESTINATION share/${PROJECT_NAME})
+install(FILES assets/yolov5.xml assets/yolov5.bin assets/tiny_resnet.onnx
+  DESTINATION share/${PROJECT_NAME}/assets)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")
+  set(SP_HIKROBOT_ARCH amd64)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+  set(SP_HIKROBOT_ARCH arm64)
+endif()
+install(FILES io/hikrobot/lib/${SP_HIKROBOT_ARCH}/libMvCameraControl.so
+  DESTINATION lib)
+install(FILES LICENSE readme.md DESTINATION share/${PROJECT_NAME})
+ament_package()

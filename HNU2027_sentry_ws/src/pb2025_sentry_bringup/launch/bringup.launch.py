@@ -33,6 +33,8 @@ def generate_launch_description():
     # Get the launch directory
     bringup_dir = get_package_share_directory("pb2025_sentry_bringup")
 
+    auto_aim_bringup_dir = get_package_share_directory("sp_vision")
+
     serial_bringup_dir = get_package_share_directory("standard_robot_pp_ros2")
 
     navigation_bringup_dir = get_package_share_directory("pb2025_nav_bringup")
@@ -42,8 +44,8 @@ def generate_launch_description():
     ## Serial
     robot_name = LaunchConfiguration("robot_name")
     ## Vision
-    detector = LaunchConfiguration("detector")
-    use_hik_camera = LaunchConfiguration("use_hik_camera")
+    use_auto_aim = LaunchConfiguration("use_auto_aim")
+    auto_aim_debug = LaunchConfiguration("auto_aim_debug")
     ## Navigation
     slam = LaunchConfiguration("slam")
     world = LaunchConfiguration("world")
@@ -82,16 +84,12 @@ def generate_launch_description():
         description="The file name of the robot xmacro to be used",
     )
 
-    declare_detector_cmd = DeclareLaunchArgument(
-        "detector",
-        default_value="opencv",
-        description="Type of detector to use (option: 'opencv', 'openvino')",
+    declare_use_auto_aim_cmd = DeclareLaunchArgument(
+        "use_auto_aim", default_value="True", description="Start SP MPC auto aim"
     )
 
-    declare_use_hik_camera_cmd = DeclareLaunchArgument(
-        "use_hik_camera",
-        default_value="True",
-        description="Whether to bringup hik camera node",
+    declare_auto_aim_debug_cmd = DeclareLaunchArgument(
+        "auto_aim_debug", default_value="False", description="Use SP MPC debug entry"
     )
 
     declare_slam_cmd = DeclareLaunchArgument(
@@ -192,6 +190,19 @@ def generate_launch_description():
         }.items(),
     )
 
+    start_auto_aim_launch_cmd = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(auto_aim_bringup_dir, "launch", "sp_vision_launch.py")
+        ),
+        condition=IfCondition(use_auto_aim),
+        launch_arguments={
+            "namespace": namespace,
+            "debug": auto_aim_debug,
+            "use_respawn": use_respawn,
+            "log_level": log_level,
+        }.items(),
+    )
+
     start_navigation_launch_cmd = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(
@@ -257,8 +268,8 @@ def generate_launch_description():
 
     # Declare the launch options
     ld.add_action(declare_robot_name_cmd)
-    ld.add_action(declare_detector_cmd)
-    ld.add_action(declare_use_hik_camera_cmd)
+    ld.add_action(declare_use_auto_aim_cmd)
+    ld.add_action(declare_auto_aim_debug_cmd)
     ld.add_action(declare_slam_cmd)
     ld.add_action(declare_world_cmd)
     ld.add_action(declare_map_yaml_cmd)
@@ -276,6 +287,7 @@ def generate_launch_description():
     # Add the actions to launch all of the navigation nodes
     ld.add_action(start_rviz_cmd)
     ld.add_action(start_serial_driver_cmd)
+    ld.add_action(start_auto_aim_launch_cmd)
     ld.add_action(start_navigation_launch_cmd)
     ld.add_action(start_behavior_launch_cmd)
     ld.add_action(record_rosbag_cmd)

@@ -381,34 +381,43 @@ standard_robot_pp_ros2 打开，ROS 适配不读取 com_port、不打开串口�
 
 ### 构建与运行
 
-先构建并加载包含 AutoAimData/AutoAimCmd 的主工作空间，再构建 SP：
+本目录现在注册为 ROS 包 `sp_vision`，可与主工作空间一起用 colcon 构建。
+OpenVINO 和海康 SDK 的环境依赖沿用当前项目设置；本次不更换推理或相机实现。
+当前工作空间原来使用普通安装，继续使用同一种安装方式：
 
 ```bash
 cd /home/robomaster/version2/HNU2027_sentry_ws
 source install/setup.bash
-cmake -S src/sp_vision_25-main -B src/sp_vision_25-main/build-mpc -DCMAKE_BUILD_TYPE=Release
-cmake --build src/sp_vision_25-main/build-mpc -j2
+colcon build --packages-select sp_vision pb2025_sentry_bringup --cmake-args -DCMAKE_BUILD_TYPE=Release -DAMENT_CMAKE_SYMLINK_INSTALL=OFF
+source install/setup.bash
 ```
 
-先启动 standpp，再在同一 ROS domain 和 namespace 启动 SP。例如默认命名空间：
+实车总启动会同时包含 standpp、自瞄、导航和行为树；自瞄默认使用正式入口：
 
 ```bash
-cd /home/robomaster/version2/HNU2027_sentry_ws
-source install/setup.bash
-ros2 launch standard_robot_pp_ros2 standard_robot_pp_ros2.launch.py
+ros2 launch pb2025_sentry_bringup bringup.launch.py world:=<YOUR_WORLD_NAME>
+# 改用调试入口：在上面的命令后加 auto_aim_debug:=True
+# 不启动自瞄：在上面的命令后加 use_auto_aim:=False
 ```
 
-另一个终端：
+自瞄子启动文件归档在本包 `launch/sp_vision_launch.py`，也可单独调用
+（此时 standpp 需另行启动，双方使用相同的 ROS domain 和 namespace）：
 
 ```bash
-cd /home/robomaster/version2/HNU2027_sentry_ws
-source install/setup.bash
-cd src/sp_vision_25-main
-./build-mpc/standard_mpc configs/standard_mpc.yaml
-# 调试入口：./build-mpc/auto_aim_debug_mpc configs/standard_mpc.yaml
+ros2 launch sp_vision sp_vision_launch.py
+# 调试入口，保留原图像和曲线显示：
+ros2 launch sp_vision sp_vision_launch.py debug:=True
 ```
 
-带命名空间时两端一致，例如 SP 参数 `--ros-args -r __ns:=/sentry`。
+两个入口互斥。子 launch 自动取得安装后本包的
+`share/sp_vision/configs/standard_mpc.yaml` 并作为程序参数传入，
+不提供 `auto_aim_config` 参数，也不将 SP YAML 改写为 ROS 参数。
+`cwd` 设置为包的安装资源目录，使 YAML 中 `assets/...` 的相对路径继续有效。
+配置、当前模型和海康 SDK 随包安装，修改源码配置后需重新构建安装。
+总 launch 透传 `namespace`、`log_level` 和 `use_respawn`；调试显示使用当前桌面环境。
+
+总启动中的子模块并行启动，文件中的排列不代表反馈已经到达；沿用 RosGimbal
+已有的首次反馈等待行为，不增加启动延时或就绪检查。Gazebo 启动链路不包含自瞄。
 OpenCV 只解析去除 ROS 参数后的参数列表。新接口依赖 rclcpp/pb_rm_interfaces，
 不依赖 sp_msgs；旧同济导航接口仍保留其原有可选构建条件。
 
@@ -417,7 +426,8 @@ OpenCV 只解析去除 ROS 参数后的参数列表。新接口依赖 rclcpp/pb_
 加载 install/setup.bash 后：
 
 ```bash
-ctest --test-dir src/sp_vision_25-main/build-mpc --output-on-failure
+colcon test --packages-select sp_vision --event-handlers console_direct+
+colcon test-result --test-result-base build/sp_vision --verbose
 ```
 
 mpc_chain 验证原算法；serial_chain 保留原 SP 串口传输验证；ros_gimbal 验证

@@ -66,11 +66,11 @@ colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release --paralle
 
 ### 2.4 Running
 
-将会运行串口通信、视觉、导航、决策模块，参数均读取自配置文件 [node_params](./src/pb2025_sentry_bringup/params/node_params.yaml)。
+将会运行串口通信、自瞄、导航、决策模块。ROS 模块读取 [node_params](./src/pb2025_sentry_bringup/params/node_params.yaml)；SP 自瞄由本包子 launch 自动读取安装后的 `configs/standard_mpc.yaml`。默认启用正式自瞄，`auto_aim_debug:=True` 切换到调试入口，`use_auto_aim:=False` 关闭自瞄启动。不提供 `auto_aim_config` 参数。
 
 ```bash
 ros2 launch pb2025_sentry_bringup bringup.launch.py \
-world:=<YOUR_PARAMS_FILE> \
+world:=<YOUR_WORLD_NAME> \
 use_rviz:=True
 ```
 
@@ -95,14 +95,14 @@ ros2 launch standard_robot_pp_ros2 standard_robot_pp_ros2.launch.py use_rviz:=Tr
 
 Vision / 自瞄
 
-本仓库的自瞄是独立 CMake 工程，不再使用 `pb2025_vision_bringup` / `pb2025_rm_vision`。  
-编译与运行方式：
+自瞄目录 `src/sp_vision_25-main` 注册为 `sp_vision` 包，随主工作空间构建。
+海康相机由 SP 自己读取，串口由 standpp 打开，无需另启相机 ROS 驱动。
+单独启动自瞄时需另行启动 standpp；实车总 launch 已包含两者。
 
 ```bash
-cd src/sp_vision25_v1.0_wwl
-cmake -S . -B build-fusion -DCMAKE_BUILD_TYPE=Release
-cmake --build build-fusion --target standard_mpc_serial_nav_bridge -j2
-./build-fusion/standard_mpc_serial_nav_bridge configs/standard3.yaml
+ros2 launch sp_vision sp_vision_launch.py
+# 调试模式，两入口互斥：
+ros2 launch sp_vision sp_vision_launch.py debug:=True
 ```
 
 Navigation
@@ -184,6 +184,6 @@ world:=<YOUR_WORLD_NAME> \
 use_composition:=False \
 use_rviz:=True \
 use_sim_time:=True \
-use_hik_camera:=False \
+use_auto_aim:=False \
 use_robot_state_pub:=True
 ```
