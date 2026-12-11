@@ -274,7 +274,7 @@ void StandardRobotPpRos2Node::receiveData()
   RCLCPP_INFO(get_logger(), "Start receiveData!");
 
   std::vector<uint8_t> byte(1);
-  EscapedFrameReader reader;
+  FrameReader reader;
   int retry_count = 0;
 
   while (rclcpp::ok()) {
@@ -291,10 +291,7 @@ void StandardRobotPpRos2Node::receiveData()
       }
       auto data_buf = reader.frame();
       reader.reset();
-      auto header = std::vector<uint8_t>(data_buf.begin(), data_buf.begin() + sizeof(HeaderFrame));
-      if (
-        !crc8::verify_CRC8_check_sum(header.data(), header.size()) ||
-        !crc16::verify_CRC16_check_sum(data_buf)) {
+      if (!crc16::verify_CRC16_check_sum(data_buf)) {
         continue;
       }
       switch (data_buf[2]) {
@@ -447,7 +444,6 @@ void StandardRobotPpRos2Node::publishAutoAimData(ReceiveAutoAimData & packet)
   pb_rm_interfaces::msg::AutoAimData msg;
   msg.header.stamp = now();
   msg.header.frame_id = "gimbal_pitch_odom";
-  msg.mode = packet.data.mode;
   for (size_t i = 0; i < msg.q.size(); ++i) {
     msg.q[i] = packet.data.q[i];
   }
@@ -456,7 +452,6 @@ void StandardRobotPpRos2Node::publishAutoAimData(ReceiveAutoAimData & packet)
   msg.pitch = packet.data.pitch;
   msg.pitch_vel = packet.data.pitch_vel;
   msg.bullet_speed = packet.data.bullet_speed;
-  msg.bullet_count = packet.data.bullet_count;
   auto_aim_pub_->publish(msg);
 
   // Preserve the existing TF inputs; encoder angles arrive independently in the joint packet.
@@ -519,50 +514,38 @@ void StandardRobotPpRos2Node::publishRobotInfo(ReceiveRobotInfoData & robot_info
 void StandardRobotPpRos2Node::publishEventData(ReceiveEventData & event_data)
 {
   pb_rm_interfaces::msg::EventData msg;
-
-  msg.non_overlapping_supply_zone = event_data.data.non_overlapping_supply_zone;
-  msg.overlapping_supply_zone = event_data.data.overlapping_supply_zone;
-  msg.supply_zone = event_data.data.supply_zone;
-
-  msg.small_energy = event_data.data.small_energy;
-  msg.big_energy = event_data.data.big_energy;
-
-  msg.central_highland = event_data.data.central_highland;
-  msg.trapezoidal_highland = event_data.data.trapezoidal_highland;
-
-  msg.center_gain_zone = event_data.data.center_gain_zone;
-
+  msg.timestamp_ms = event_data.timestamp_ms;
+  msg.event_data = event_data.data.event_data;
+  msg.event_data_2 = event_data.data.event_data_2;
   event_data_pub_->publish(msg);
 }
 
 void StandardRobotPpRos2Node::publishAllRobotHp(ReceiveAllRobotHpData & all_robot_hp)
 {
   pb_rm_interfaces::msg::GameRobotHP msg;
-
-  msg.red_1_robot_hp = all_robot_hp.data.red_1_robot_hp;
-  msg.red_2_robot_hp = all_robot_hp.data.red_2_robot_hp;
-  msg.red_3_robot_hp = all_robot_hp.data.red_3_robot_hp;
-  msg.red_4_robot_hp = all_robot_hp.data.red_4_robot_hp;
-  msg.red_7_robot_hp = all_robot_hp.data.red_7_robot_hp;
-  msg.red_outpost_hp = all_robot_hp.data.red_outpost_hp;
+  msg.timestamp_ms = all_robot_hp.timestamp_ms;
+  msg.hp_valid_mask = all_robot_hp.data.hp_valid_mask;
+  msg.red_1_hp = all_robot_hp.data.red_1_hp;
+  msg.red_3_hp = all_robot_hp.data.red_3_hp;
+  msg.red_4_hp = all_robot_hp.data.red_4_hp;
+  msg.red_7_hp = all_robot_hp.data.red_7_hp;
+  msg.blue_1_hp = all_robot_hp.data.blue_1_hp;
+  msg.blue_3_hp = all_robot_hp.data.blue_3_hp;
+  msg.blue_4_hp = all_robot_hp.data.blue_4_hp;
+  msg.blue_7_hp = all_robot_hp.data.blue_7_hp;
   msg.red_base_hp = all_robot_hp.data.red_base_hp;
-
-  msg.blue_1_robot_hp = all_robot_hp.data.blue_1_robot_hp;
-  msg.blue_2_robot_hp = all_robot_hp.data.blue_2_robot_hp;
-  msg.blue_3_robot_hp = all_robot_hp.data.blue_3_robot_hp;
-  msg.blue_4_robot_hp = all_robot_hp.data.blue_4_robot_hp;
-  msg.blue_7_robot_hp = all_robot_hp.data.blue_7_robot_hp;
-  msg.blue_outpost_hp = all_robot_hp.data.blue_outpost_hp;
   msg.blue_base_hp = all_robot_hp.data.blue_base_hp;
-
+  msg.outpost_r_hp = all_robot_hp.data.outpost_r_hp;
+  msg.outpost_b_hp = all_robot_hp.data.outpost_b_hp;
   all_robot_hp_pub_->publish(msg);
 }
 
 void StandardRobotPpRos2Node::publishGameStatus(ReceiveGameStatusData & game_status)
 {
   pb_rm_interfaces::msg::GameStatus msg;
+  msg.timestamp_ms = game_status.timestamp_ms;
   msg.game_progress = game_status.data.game_progress;
-  msg.stage_remain_time = game_status.data.stage_remain_time;
+  msg.stage_remain_time_s = game_status.data.stage_remain_time_s;
   game_status_pub_->publish(msg);
 
   if (record_rosbag_ && game_status.data.game_progress != previous_game_progress_) {
@@ -621,38 +604,9 @@ void StandardRobotPpRos2Node::publishGroundRobotPosition(
 void StandardRobotPpRos2Node::publishRfidStatus(ReceiveRfidStatus & rfid_status)
 {
   pb_rm_interfaces::msg::RfidStatus msg;
-
-  msg.base_gain_point = rfid_status.data.base_gain_point;
-  msg.central_highland_gain_point = rfid_status.data.central_highland_gain_point;
-  msg.enemy_central_highland_gain_point = rfid_status.data.enemy_central_highland_gain_point;
-  msg.friendly_trapezoidal_highland_gain_point =
-    rfid_status.data.friendly_trapezoidal_highland_gain_point;
-  msg.enemy_trapezoidal_highland_gain_point =
-    rfid_status.data.enemy_trapezoidal_highland_gain_point;
-  msg.friendly_fly_ramp_front_gain_point = rfid_status.data.friendly_fly_ramp_front_gain_point;
-  msg.friendly_fly_ramp_back_gain_point = rfid_status.data.friendly_fly_ramp_back_gain_point;
-  msg.enemy_fly_ramp_front_gain_point = rfid_status.data.enemy_fly_ramp_front_gain_point;
-  msg.enemy_fly_ramp_back_gain_point = rfid_status.data.enemy_fly_ramp_back_gain_point;
-  msg.friendly_central_highland_lower_gain_point =
-    rfid_status.data.friendly_central_highland_lower_gain_point;
-  msg.friendly_central_highland_upper_gain_point =
-    rfid_status.data.friendly_central_highland_upper_gain_point;
-  msg.enemy_central_highland_lower_gain_point =
-    rfid_status.data.enemy_central_highland_lower_gain_point;
-  msg.enemy_central_highland_upper_gain_point =
-    rfid_status.data.enemy_central_highland_upper_gain_point;
-  msg.friendly_highway_lower_gain_point = rfid_status.data.friendly_highway_lower_gain_point;
-  msg.friendly_highway_upper_gain_point = rfid_status.data.friendly_highway_upper_gain_point;
-  msg.enemy_highway_lower_gain_point = rfid_status.data.enemy_highway_lower_gain_point;
-  msg.enemy_highway_upper_gain_point = rfid_status.data.enemy_highway_upper_gain_point;
-  msg.friendly_fortress_gain_point = rfid_status.data.friendly_fortress_gain_point;
-  msg.friendly_outpost_gain_point = rfid_status.data.friendly_outpost_gain_point;
-  msg.friendly_supply_zone_non_exchange = rfid_status.data.friendly_supply_zone_non_exchange;
-  msg.friendly_supply_zone_exchange = rfid_status.data.friendly_supply_zone_exchange;
-  msg.friendly_big_resource_island = rfid_status.data.friendly_big_resource_island;
-  msg.enemy_big_resource_island = rfid_status.data.enemy_big_resource_island;
-  msg.center_gain_point = rfid_status.data.center_gain_point;
-
+  msg.timestamp_ms = rfid_status.timestamp_ms;
+  msg.status = rfid_status.data.status;
+  msg.status_2 = rfid_status.data.status_2;
   rfid_status_pub_->publish(msg);
 }
 
@@ -710,12 +664,12 @@ void StandardRobotPpRos2Node::publishJointState(ReceiveJointState & packet)
 void StandardRobotPpRos2Node::publishBuff(ReceiveBuff & buff)
 {
   pb_rm_interfaces::msg::Buff msg;
-  msg.recovery_buff = buff.data.recovery_buff;
-  msg.cooling_buff = buff.data.cooling_buff;
-  msg.defence_buff = buff.data.defence_buff;
-  msg.vulnerability_buff = buff.data.vulnerability_buff;
-  msg.attack_buff = buff.data.attack_buff;
-  msg.remaining_energy = buff.data.remaining_energy;
+  msg.timestamp_ms = buff.timestamp_ms;
+  msg.recovery_percent = buff.data.recovery_percent;
+  msg.cooling_value = buff.data.cooling_value;
+  msg.defence_percent = buff.data.defence_percent;
+  msg.vulnerability_percent = buff.data.vulnerability_percent;
+  msg.attack_percent = buff.data.attack_percent;
   buff_pub_->publish(msg);
 }
 

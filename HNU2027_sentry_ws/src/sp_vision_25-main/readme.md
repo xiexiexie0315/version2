@@ -363,17 +363,20 @@ DPS = 单位时间射击窗口占比 \times 射频 \times 单发子弹伤害
 `io/ros2/ros_gimbal.hpp/.cpp` 的 RosGimbal，不增加通用接口或后端选择层。
 MpcController 直接持有 RosGimbal。海康相机仍由 SP 读取；串口仅由
 standard_robot_pp_ros2 打开，ROS 适配不读取 com_port、不打开串口。
-原 io/gimbal 与串口测试工具保留，configs/standard_mpc.yaml 的 com_port
+原 io/gimbal 与串口测试工具保留原生 SP 协议（含原生 mode/bullet_count），
+不用于正式 ROS 链路。configs/standard_mpc.yaml 的 com_port
 仅供这些独立工具使用。
 
 ### 数据与时间
 
 - 订阅 serial/auto_aim（pb_rm_interfaces/msg/AutoAimData），逐项映射 SP
-  mode、q[4](wxyz)、yaw/yaw_vel、pitch/pitch_vel、bullet_speed、bullet_count。
+  q[4](wxyz)、yaw/yaw_vel、pitch/pitch_vel、bullet_speed。
+  正式上传已删除 mode 和累计发弹数，standpp 接收帧长度为46字节、LEN=40。
 - 发布 cmd_auto_aim（pb_rm_interfaces/msg/AutoAimCmd），保留
   `mode = control ? (fire ? 2 : 1) : 0` 与原六个 MPC 浮点字段。
 - 每次 send 调用发布一次，不增加适配层发送定时器、仲裁、扫描请求或消息字段。
-- 沿用当前四元数缓存、插值、模式和过期规则；不改检测、跟踪、弹道和 MPC 算法。
+- 启动正式/调试入口即进行自瞄，不再由下位机上传 mode 选择工作模式；
+  保留原四元数缓存、插值和反馈/目标过期处理。不改检测、跟踪、弹道和 MPC 算法。
 - header.stamp 是 standpp 接收串口包时的 ROS 时间。回调同时采样 ROS now 和
   steady_clock now，用消息年龄映射至 SP 的 steady_clock 时间轴，再按图像时间插值。
   这不是 MCU 时钟同步，也不补偿相机曝光或 MCU 到主机的传输时间。
@@ -431,7 +434,12 @@ colcon test-result --test-result-base build/sp_vision --verbose
 ```
 
 mpc_chain 验证原算法；serial_chain 保留原 SP 串口传输验证；ros_gimbal 验证
-字段/三种下发mode/带20ms消息年龄的时基转换与插值，以及现有 MPC/过期行为；
+精简上传字段/三种下发mode/带20ms消息年龄的时基转换与插值，以及现有 MPC/过期行为；
 ros_gimbal_bridge 使用实际 standpp 节点和 PTY 验证完整双向路径、CRC、namespace
 和 RosGimbal 不打开串口。这些测试不运行物理相机、电控或 Gazebo。
 C板新协议和实车延迟、姿态方向仍需硬件联调。
+
+当前 0x02 下发 mode 按主控协议解释：0 巡检请求，1 跟踪不开火，2 跟踪且开火。
+RosGimbal 保留 control/fire 原编码；巡检、摩擦轮准备、机构条件和发射仲裁均由主控处理。
+上传为46字节、LEN=40，下发为35字节、LEN=29，均按原始字节发送。
+上传 yaw 为对地连续角，弹速为裁判系统最近一次实测值；不在通信适配中进行单位转换或补默认弹速。

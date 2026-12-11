@@ -18,16 +18,13 @@
 #include <string>
 
 #include "behaviortree_cpp/condition_node.h"
-#include "pb_rm_interfaces/msg/game_status.hpp"
 #include "pb_rm_interfaces/msg/rfid_status.hpp"
-#include "pb_rm_interfaces/msg/robot_status.hpp"
 #include "rclcpp/rclcpp.hpp"
 
 namespace pb2025_sentry_behavior
 {
 /**
- * @brief A BT::ConditionNode that get GameStatus from port and
- * returns SUCCESS when current game status and remain time is expected
+ * @brief Checks the selected RFID areas using the current raw bitmap.
  */
 class IsRfidDetectedCondition : public BT::SimpleConditionNode
 {
@@ -42,7 +39,7 @@ public:
 
 private:
   /**
-   * @brief Tick function for game status ports
+   * @brief Tick function for the RFID port
    */
   BT::NodeStatus checkRfidStatus();
 

@@ -1,5 +1,8 @@
 <root BTCPP_format="4">
     <TreeNodesModel>
+    <Condition ID="IsHpValid">
+      <input_port name="key_port" type="pb_rm_interfaces::msg::GameRobotHP_&lt;std::allocator&lt;void&gt; &gt;" default="{@referee_allRobotHP}">Valid own-sentry HP is available</input_port>
+    </Condition>
         <Condition ID="CalculateAttackPose">
             <input_port name="costmap_port" type="nav_msgs::msg::OccupancyGrid_&lt;std::allocator&lt;void&gt; &gt;" default="{@nav_globalCostmap}">GlobalCostmap port on blackboard</input_port>
             <input_port name="tracker_port" type="auto_aim_interfaces::msg::Target_&lt;std::allocator&lt;void&gt; &gt;" default="{@tracker_target}">Vision target port on blackboard</input_port>
@@ -23,18 +26,16 @@
             <input_port name="key_port" type="pb_rm_interfaces::msg::GameStatus_&lt;std::allocator&lt;void&gt; &gt;" default="{@referee_gameStatus}">GameStatus port on blackboard</input_port>
         </Condition>
         <Condition ID="IsRfidDetected">
-            <input_port name="friendly_supply_zone_exchange" type="bool" default="false">己方与兑换区重叠的补给区</input_port>
-            <input_port name="friendly_supply_zone_non_exchange" type="bool" default="false">己方与兑换区不重叠的补给区 / RMUL 补给区</input_port>
-            <input_port name="center_gain_point" type="bool" default="false">中心增益点（仅 RMUL 适用）</input_port>
-            <input_port name="friendly_fortress_gain_point" type="bool" default="false">己方堡垒增益点</input_port>
-            <input_port name="key_port" type="pb_rm_interfaces::msg::RfidStatus_&lt;std::allocator&lt;void&gt; &gt;" default="{@referee_rfidStatus}">RfidStatus port on blackboard</input_port>
-        </Condition>
+      <input_port name="supply_zone" type="bool" default="false">己方补给区，bit 0</input_port>
+      <input_port name="r_highland_control_zone" type="bool" default="false">R 高地控制区，bit 11</input_port>
+      <input_port name="b_highland_control_zone" type="bool" default="false">B 高地控制区，bit 12</input_port>
+      <input_port name="central_control_zone" type="bool" default="false">中央控制区，bit 13</input_port>
+      <input_port name="key_port" type="pb_rm_interfaces::msg::RfidStatus_&lt;std::allocator&lt;void&gt; &gt;" default="{@referee_rfidStatus}">Raw RFID bitmaps</input_port>
+    </Condition>
         <Condition ID="IsStatusOK">
-            <input_port name="ammo_min" type="int" default="0">Lower then minimum ammo will return FAILURE</input_port>
-            <input_port name="heat_max" type="int" default="350">Maximum heat. NOTE: Sentry heat limit is 400</input_port>
-            <input_port name="hp_min" type="int" default="300">Minimum HP. NOTE: Sentry init/max HP is 400</input_port>
-            <input_port name="key_port" type="pb_rm_interfaces::msg::RobotStatus_&lt;std::allocator&lt;void&gt; &gt;" default="{@referee_robotStatus}">RobotStatus port on blackboard</input_port>
-        </Condition>
+      <input_port name="hp_min" type="int" default="300">Minimum valid own-sentry HP</input_port>
+      <input_port name="key_port" type="pb_rm_interfaces::msg::GameRobotHP_&lt;std::allocator&lt;void&gt; &gt;" default="{@referee_allRobotHP}">HP values and validity mask</input_port>
+    </Condition>
         <Condition ID="PubNav2Goal">
             <input_port name="goal" type="geometry_msgs::msg::PoseStamped_&lt;std::allocator&lt;void&gt; &gt;" default="0;0;0">Expected goal pose that send to nav2. Fill with format `x;y;yaw`</input_port>
             <input_port name="topic_name" type="std::string" default="__default__placeholder__">Topic name</input_port>

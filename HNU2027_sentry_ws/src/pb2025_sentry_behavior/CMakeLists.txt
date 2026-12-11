@@ -36,6 +36,9 @@ rclcpp_components_register_node(action_client
 )
 
 ####### Conditions #######
+ament_auto_add_library(is_hp_valid SHARED plugins/condition/is_hp_valid.cpp)
+list(APPEND plugin_libs is_hp_valid)
+
 ament_auto_add_library(is_game_status SHARED plugins/condition/is_game_status.cpp)
 list(APPEND plugin_libs is_game_status)
 
@@ -102,6 +105,11 @@ endforeach()
 #############
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_referee_conditions test/test_referee_conditions.cpp)
+  target_include_directories(test_referee_conditions PRIVATE include)
+  ament_target_dependencies(test_referee_conditions rclcpp pb_rm_interfaces behaviortree_ros2)
+  target_link_libraries(test_referee_conditions is_hp_valid is_status_ok is_rfid_detected is_game_status)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_tunnel_workflow test/test_tunnel_workflow.py
     TIMEOUT 180 ENV ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=214)

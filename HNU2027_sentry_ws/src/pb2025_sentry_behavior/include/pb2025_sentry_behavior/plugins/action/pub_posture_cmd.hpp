@@ -15,6 +15,8 @@
 #ifndef PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_POSTURE_CMD_HPP_
 #define PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_POSTURE_CMD_HPP_
 
+#include <string>
+
 #include "behaviortree_ros2/bt_topic_pub_feedback_action_node.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "rmoss_interfaces/msg/posture_cmd.hpp"

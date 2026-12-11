@@ -24,16 +24,14 @@
 
   <BehaviorTree ID="check_robot_status">
     <Fallback>
-      <IsStatusOK ammo_min="0"
-                  heat_max="350"
+      <IsStatusOK
                   hp_min="200"
-                  key_port="{@referee_robotStatus}"/>
+                  key_port="{@referee_allRobotHP}"/>
       <ForceFailure>
         <Fallback>
-          <IsRfidDetected friendly_supply_zone_exchange="false"
-                          friendly_supply_zone_non_exchange="true"
-                          center_gain_point="false"
-                          friendly_fortress_gain_point="false"
+          <IsRfidDetected
+                          supply_zone="true"
+                          central_control_zone="false"
                           key_port="{@referee_rfidStatus}"/>
           <PubNav2Goal goal="0;0;0"
                        topic_name="goal_pose"/>
@@ -47,6 +45,15 @@
       <ForceSuccess>
         <ReactiveSequence>
           <SubTree ID="check_game_start"/>
+          <Fallback>
+            <Sequence>
+              <ScriptCondition code="@referee_allRobotHP_received &amp;&amp; @referee_rfidStatus_received"/>
+              <IsHpValid key_port="{@referee_allRobotHP}"/>
+            </Sequence>
+            <ForceFailure>
+              <PublishTwist v_x="0.0" v_y="0.0" v_yaw="0.0" duration="0" topic_name="cmd_vel"/>
+            </ForceFailure>
+          </Fallback>
           <PublishSpinSpeed spin_speed="7.0"
                             duration="0.0"
                             topic_name="cmd_spin"/>
@@ -60,6 +67,9 @@
 
   <!-- Description of Node Models (used by Groot) -->
   <TreeNodesModel>
+    <Condition ID="IsHpValid">
+      <input_port name="key_port" type="pb_rm_interfaces::msg::GameRobotHP_&lt;std::allocator&lt;void&gt; &gt;" default="{@referee_allRobotHP}">Valid own-sentry HP is available</input_port>
+    </Condition>
     <Condition ID="IsGameStatus">
       <input_port name="max_remain_time"
                   default="420"
@@ -75,35 +85,15 @@
                   type="pb_rm_interfaces::msg::GameStatus_&lt;std::allocator&lt;void&gt; &gt;">GameStatus port on blackboard</input_port>
     </Condition>
     <Condition ID="IsRfidDetected">
-      <input_port name="friendly_supply_zone_exchange"
-                  default="false"
-                  type="bool">己方与兑换区重叠的补给区</input_port>
-      <input_port name="friendly_supply_zone_non_exchange"
-                  default="false"
-                  type="bool">己方与兑换区不重叠的补给区 / RMUL 补给区</input_port>
-      <input_port name="center_gain_point"
-                  default="false"
-                  type="bool">中心增益点（仅 RMUL 适用）</input_port>
-      <input_port name="friendly_fortress_gain_point"
-                  default="false"
-                  type="bool">己方堡垒增益点</input_port>
-      <input_port name="key_port"
-                  default="{@referee_rfidStatus}"
-                  type="pb_rm_interfaces::msg::RfidStatus_&lt;std::allocator&lt;void&gt; &gt;">RfidStatus port on blackboard</input_port>
+      <input_port name="supply_zone" type="bool" default="false">己方补给区，bit 0</input_port>
+      <input_port name="r_highland_control_zone" type="bool" default="false">R 高地控制区，bit 11</input_port>
+      <input_port name="b_highland_control_zone" type="bool" default="false">B 高地控制区，bit 12</input_port>
+      <input_port name="central_control_zone" type="bool" default="false">中央控制区，bit 13</input_port>
+      <input_port name="key_port" type="pb_rm_interfaces::msg::RfidStatus_&lt;std::allocator&lt;void&gt; &gt;" default="{@referee_rfidStatus}">Raw RFID bitmaps</input_port>
     </Condition>
     <Condition ID="IsStatusOK">
-      <input_port name="ammo_min"
-                  default="0"
-                  type="int">Lower then minimum ammo will return FAILURE</input_port>
-      <input_port name="heat_max"
-                  default="350"
-                  type="int">Maximum heat. NOTE: Sentry heat limit is 400</input_port>
-      <input_port name="hp_min"
-                  default="300"
-                  type="int">Minimum HP. NOTE: Sentry init/max HP is 400</input_port>
-      <input_port name="key_port"
-                  default="{@referee_robotStatus}"
-                  type="pb_rm_interfaces::msg::RobotStatus_&lt;std::allocator&lt;void&gt; &gt;">RobotStatus port on blackboard</input_port>
+      <input_port name="hp_min" type="int" default="300">Minimum valid own-sentry HP</input_port>
+      <input_port name="key_port" type="pb_rm_interfaces::msg::GameRobotHP_&lt;std::allocator&lt;void&gt; &gt;" default="{@referee_allRobotHP}">HP values and validity mask</input_port>
     </Condition>
     <Condition ID="PubNav2Goal">
       <input_port name="goal"

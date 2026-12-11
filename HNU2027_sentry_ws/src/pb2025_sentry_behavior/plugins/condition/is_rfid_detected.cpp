@@ -25,42 +25,32 @@ IsRfidDetectedCondition::IsRfidDetectedCondition(
 
 BT::NodeStatus IsRfidDetectedCondition::checkRfidStatus()
 {
-  bool friendly_fortress_gain_point, friendly_supply_zone_non_exchange,
-    friendly_supply_zone_exchange, center_gain_point;
   auto msg = getInput<pb_rm_interfaces::msg::RfidStatus>("key_port");
   if (!msg) {
-    return BT::NodeStatus::FAILURE;
     RCLCPP_ERROR(logger_, "RfidStatus message is not available");
-  }
-
-  getInput("friendly_fortress_gain_point", friendly_fortress_gain_point);
-  getInput("friendly_supply_zone_non_exchange", friendly_supply_zone_non_exchange);
-  getInput("friendly_supply_zone_exchange", friendly_supply_zone_exchange);
-  getInput("center_gain_point", center_gain_point);
-
-  if (
-    (friendly_fortress_gain_point && msg->friendly_fortress_gain_point == msg->DETECTED) ||
-    (friendly_supply_zone_non_exchange &&
-     msg->friendly_supply_zone_non_exchange == msg->DETECTED) ||
-    (friendly_supply_zone_exchange && msg->friendly_supply_zone_exchange == msg->DETECTED) ||
-    (center_gain_point && msg->center_gain_point == msg->DETECTED)) {
-    return BT::NodeStatus::SUCCESS;
-  } else {
     return BT::NodeStatus::FAILURE;
   }
+  bool supply_zone, r_highland_control_zone, b_highland_control_zone, central_control_zone;
+  getInput("supply_zone", supply_zone);
+  getInput("r_highland_control_zone", r_highland_control_zone);
+  getInput("b_highland_control_zone", b_highland_control_zone);
+  getInput("central_control_zone", central_control_zone);
+  const bool detected = (supply_zone && (msg->status & (1u << 0))) ||
+                        (r_highland_control_zone && (msg->status & (1u << 11))) ||
+                        (b_highland_control_zone && (msg->status & (1u << 12))) ||
+                        (central_control_zone && (msg->status & (1u << 13)));
+  return detected ? BT::NodeStatus::SUCCESS : BT::NodeStatus::FAILURE;
 }
 
 BT::PortsList IsRfidDetectedCondition::providedPorts()
 {
   return {
     BT::InputPort<pb_rm_interfaces::msg::RfidStatus>(
-      "key_port", "{@referee_rfidStatus}", "RfidStatus port on blackboard"),
-    BT::InputPort<bool>("friendly_fortress_gain_point", false, "己方堡垒增益点"),
-    BT::InputPort<bool>(
-      "friendly_supply_zone_non_exchange", false, "己方与兑换区不重叠的补给区 / RMUL 补给区"),
-    BT::InputPort<bool>("friendly_supply_zone_exchange", false, "己方与兑换区重叠的补给区"),
-    BT::InputPort<bool>("center_gain_point", false, "中心增益点（仅 RMUL 适用）"),
-  };
+      "key_port", "{@referee_rfidStatus}", "Raw RFID bitmaps on blackboard"),
+    BT::InputPort<bool>("supply_zone", false, "己方补给区，status bit 0"),
+    BT::InputPort<bool>("r_highland_control_zone", false, "R 高地控制区，status bit 11"),
+    BT::InputPort<bool>("b_highland_control_zone", false, "B 高地控制区，status bit 12"),
+    BT::InputPort<bool>("central_control_zone", false, "中央控制区，status bit 13")};
 }
 }  // namespace pb2025_sentry_behavior
 

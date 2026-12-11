@@ -26,7 +26,6 @@ struct Peer
   rclcpp::Subscription<pb_rm_interfaces::msg::AutoAimCmd>::SharedPtr sub;
   rclcpp::TimerBase::SharedPtr timer;
   std::thread thread;
-  std::atomic<int> mode{1};
   std::atomic<bool> enabled{true};
   const std::chrono::steady_clock::time_point anchor=std::chrono::steady_clock::now();
   std::mutex mutex;
@@ -43,10 +42,9 @@ struct Peer
       const auto yaw=std::chrono::duration<double>(stamp-anchor).count()*0.5;
       pb_rm_interfaces::msg::AutoAimData msg;
       msg.header.stamp=node->now()-rclcpp::Duration::from_nanoseconds(20000000);
-      msg.mode=mode;
       msg.q={float(std::cos(yaw/2)),0,0,float(std::sin(yaw/2))};
       msg.yaw=0.2;msg.yaw_vel=0.3;msg.pitch=-0.1;msg.pitch_vel=-0.2;
-      msg.bullet_speed=22;msg.bullet_count=17;
+      msg.bullet_speed=22;
       pub->publish(msg);
     });
     executor.add_node(node);thread=std::thread([this]{executor.spin();});
@@ -62,7 +60,7 @@ static int check(const std::string & config)
   require(gimbal.mode()==io::GimbalMode::AUTO_AIM,"Mode mapping failed");
   require(std::abs(state.yaw-0.2)<1e-5 && std::abs(state.yaw_vel-0.3)<1e-5 &&
           std::abs(state.pitch+0.1)<1e-5 && std::abs(state.pitch_vel+0.2)<1e-5 &&
-          state.bullet_speed==22 && state.bullet_count==17,"Feedback field mapping failed");
+          state.bullet_speed==22,"Feedback field mapping failed");
   std::this_thread::sleep_for(80ms);
   const auto stamp=std::chrono::steady_clock::now()-40ms;
   const auto q=gimbal.q(stamp);
@@ -88,12 +86,10 @@ static int check(const std::string & config)
   require(controller.output().plan.control,"ROS MPC failed to control fresh target");
   std::this_thread::sleep_for(150ms);
   require(!controller.output().plan.control,"Existing target expiry behavior changed");
-  peer.mode=0;
-  std::this_thread::sleep_for(20ms);
-  require(gimbal.mode()==io::GimbalMode::IDLE,"IDLE mapping failed");
   peer.enabled=false;
   std::this_thread::sleep_for(150ms);
   require(!gimbal.feedback_fresh(),"Existing feedback expiry behavior changed");
+  require(gimbal.mode()==io::GimbalMode::IDLE,"Expired feedback must retain existing idle behavior");
   controller.stop();
   std::cout << "PASS ROS feedback, all command fields/modes, timestamp conversion/interpolation, MPC and existing expiry rules\n";
   return 0;
@@ -102,7 +98,7 @@ static int bridge_probe()
 {
   io::RosGimbal gimbal;
   const auto state=gimbal.state();
-  require(state.bullet_count==17 && state.bullet_speed==22 &&
+  require(state.bullet_speed==22 &&
       std::abs(state.yaw-0.2)<1e-5 && std::abs(state.pitch+0.1)<1e-5,"standpp feedback mismatch");
   const auto q=gimbal.q(std::chrono::steady_clock::now());
   require(std::abs(q.w()-1)<1e-6,"standpp quaternion mismatch");

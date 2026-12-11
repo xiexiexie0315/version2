@@ -58,7 +58,7 @@ bool PublishPostureCmdAction::sampleFresh(const FeedbackSample & sample)
   }
   const double age =
     (node_->now() - rclcpp::Time(sample.message->stamp, node_->get_clock()->get_clock_type()))
-    .seconds();
+      .seconds();
   return age >= 0.0 && age <= 0.5;
 }
 
@@ -84,18 +84,16 @@ bool PublishPostureCmdAction::setMessage(rmoss_interfaces::msg::PostureCmd & mes
 BT::NodeStatus PublishPostureCmdAction::onFeedback()
 {
   const auto sample = latestFeedback(0);
-  if (
-    !sampleFresh(sample) || sample.received <= sentAt() || sample.message->tid != tid_)
-  {
+  if (!sampleFresh(sample) || sample.received <= sentAt() || sample.message->tid != tid_) {
     return BT::NodeStatus::RUNNING;
   }
   if (sample.message->state == sample.message->FAULT) {
     RCLCPP_ERROR(node_->get_logger(), "Posture controller fault: %u", sample.message->error_code);
     return BT::NodeStatus::FAILURE;
   }
-  const auto expected = command_ == rmoss_interfaces::msg::PostureCmd::TUNNEL ?
-    sample.message->TUNNEL_READY :
-    sample.message->NORMAL_READY;
+  const auto expected = command_ == rmoss_interfaces::msg::PostureCmd::TUNNEL
+                          ? sample.message->TUNNEL_READY
+                          : sample.message->NORMAL_READY;
   return sample.message->state == expected ? BT::NodeStatus::SUCCESS : BT::NodeStatus::RUNNING;
 }
 

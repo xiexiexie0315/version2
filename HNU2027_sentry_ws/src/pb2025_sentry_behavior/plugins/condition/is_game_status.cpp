@@ -38,12 +38,12 @@ BT::NodeStatus IsGameStatusCondition::checkGameStart()
 
   RCLCPP_DEBUG(
     logger_, "Checking: Progress(%d/%d), Remain Time(%ds) in [%d-%d]",
-    static_cast<int>(msg->game_progress), expected_game_progress, msg->stage_remain_time,
+    static_cast<int>(msg->game_progress), expected_game_progress, msg->stage_remain_time_s,
     min_remain_time, max_remain_time);
 
   const bool is_progress_match = (msg->game_progress == expected_game_progress);
   const bool is_time_in_range =
-    (msg->stage_remain_time >= min_remain_time) && (msg->stage_remain_time <= max_remain_time);
+    (msg->stage_remain_time_s >= min_remain_time) && (msg->stage_remain_time_s <= max_remain_time);
 
   return (is_progress_match && is_time_in_range) ? BT::NodeStatus::SUCCESS
                                                  : BT::NodeStatus::FAILURE;

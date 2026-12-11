@@ -47,7 +47,6 @@ int run(int argc, char * argv[])
   auto_aim::MpcController controller(config_path, gimbal);
   auto last_mode = io::GimbalMode::IDLE;
   auto t0 = std::chrono::steady_clock::now();
-  uint16_t last_bullet_count = gimbal.state().bullet_count;
 
   cv::Mat img;
   std::chrono::steady_clock::time_point t;
@@ -80,9 +79,6 @@ int run(int argc, char * argv[])
     data["plan_yaw_vel"] = output.plan.yaw_vel; data["plan_pitch_vel"] = output.plan.pitch_vel;
     data["plan_yaw_acc"] = output.plan.yaw_acc; data["plan_pitch_acc"] = output.plan.pitch_acc;
     data["fire"] = output.plan.fire;
-    data["bullet_count"] = gs.bullet_count;
-    data["fired"] = gs.bullet_count != last_bullet_count;
-    last_bullet_count = gs.bullet_count;
     if (!targets.empty()) {
       data["target_z"] = targets.front().ekf_x()[4];
       data["target_vz"] = targets.front().ekf_x()[5];

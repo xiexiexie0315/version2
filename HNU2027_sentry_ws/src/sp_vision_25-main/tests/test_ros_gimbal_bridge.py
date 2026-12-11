@@ -35,7 +35,7 @@ def test_ros_gimbal_standpp_roundtrip():
     navigation = []
     commands = []
     feedback = module.frame(2, struct.pack(
-        "<IB4f5fH", 1, 1, 1., 0., 0., 0., 0.2, 0.3, -0.1, -0.2, 22., 17))
+        "<I4f5f", 1, 1., 0., 0., 0., 0.2, 0.3, -0.1, -0.2, 22.))
 
     def pump():
         os.write(master, feedback)

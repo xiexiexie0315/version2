@@ -8,17 +8,25 @@
 #include <rclcpp/rclcpp.hpp>
 #include "pb_rm_interfaces/msg/auto_aim_cmd.hpp"
 #include "pb_rm_interfaces/msg/auto_aim_data.hpp"
-#include "io/gimbal/gimbal.hpp"  // Reuse SP's existing mode and state types, not the serial object.
+#include "io/gimbal/gimbal.hpp"  // Reuse the existing mode enum, not the serial object.
 
 namespace io
 {
 class RosGimbal
 {
 public:
+  struct State
+  {
+    float yaw;
+    float yaw_vel;
+    float pitch;
+    float pitch_vel;
+    float bullet_speed;
+  };
   RosGimbal();
   ~RosGimbal();
   GimbalMode mode() const;
-  GimbalState state() const;
+  State state() const;
   bool feedback_fresh() const;
   std::string str(GimbalMode mode) const;
   Eigen::Quaterniond q(std::chrono::steady_clock::time_point t);
@@ -34,8 +42,7 @@ private:
   mutable std::mutex mutex_;
   std::condition_variable feedback_cv_;
   bool quit_ = false;
-  GimbalMode mode_ = GimbalMode::IDLE;
-  GimbalState state_{};
+  State state_{};
   std::chrono::steady_clock::time_point last_rx_{};
   std::deque<std::pair<Eigen::Quaterniond, std::chrono::steady_clock::time_point>> samples_;
   void callback(const pb_rm_interfaces::msg::AutoAimData::SharedPtr msg);

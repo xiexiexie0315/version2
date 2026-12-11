@@ -707,12 +707,8 @@ pb2025_sentry_behavior_server:
       # Initial tuning only; confirm both sets for the competition.
       return:
         hp_min: 200
-        ammo_min: 0  # Zero disables the ammo-low condition.
-        heat_max: 350
       recover:
         hp_min: 350
-        ammo_min: 0
-        heat_max: 250
     tunnel_navigation:
       speed_limit: 1.5
       posture_timeout: 20.0

@@ -15,6 +15,8 @@
 #ifndef PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_TUNNEL_GATE_HPP_
 #define PB2025_SENTRY_BEHAVIOR__PLUGINS__ACTION__PUB_TUNNEL_GATE_HPP_
 
+#include <string>
+
 #include "behaviortree_ros2/bt_topic_pub_feedback_action_node.hpp"
 #include "pb_rm_interfaces/msg/tunnel_gate_cmd.hpp"
 #include "pb_rm_interfaces/msg/tunnel_gate_state.hpp"

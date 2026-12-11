@@ -31,6 +31,9 @@ from rmoss_interfaces.msg import PostureCmd, PostureState
 from pb_rm_interfaces.msg import (
     AutoAimCmd,
     AutoAimData,
+    Buff,
+    EventData,
+    GameRobotHP,
     GameStatus,
     RobotStatus,
     RfidStatus,
@@ -53,12 +56,7 @@ def frame(identifier, payload):
     header = bytes([0x5A, len(payload), identifier])
     packet = header + bytes([crc(header, 0x8C, 0xFF)]) + payload
     packet += struct.pack("<H", crc(packet, 0x8408, 0xFFFF))
-    escaped = bytearray(packet[:1])
-    for byte in packet[1:]:
-        escaped.extend(
-            [0x5B, 1 if byte == 0x5A else 2] if byte in (0x5A, 0x5B) else [byte]
-        )
-    return escaped
+    return bytearray(packet)
 
 
 def test_navigation_posture_and_referee_serial_mapping():
@@ -78,6 +76,9 @@ def test_navigation_posture_and_referee_serial_mapping():
             "game",
             "robot",
             "rfid",
+            "event",
+            "hp",
+            "buff",
         )
     }
     qos = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -116,6 +117,17 @@ def test_navigation_posture_and_referee_serial_mapping():
             RfidStatus, "referee/rfid_status", samples["rfid"].append, 10
         ),
     ]
+    subscriptions.extend(
+        [
+            node.create_subscription(
+                EventData, "referee/event_data", samples["event"].append, 10
+            ),
+            node.create_subscription(
+                GameRobotHP, "referee/all_robot_hp", samples["hp"].append, 10
+            ),
+            node.create_subscription(Buff, "referee/buff", samples["buff"].append, 10),
+        ]
+    )
     velocity = node.create_publisher(Twist, "cmd_vel", 10)
     aim = node.create_publisher(AutoAimCmd, "cmd_auto_aim", 10)
     posture = node.create_publisher(PostureCmd, "robot_base/posture_cmd", 10)
@@ -219,7 +231,7 @@ def test_navigation_posture_and_referee_serial_mapping():
             [9, 1]
         ), "velocity expiry changed posture"
 
-        # Timestamp includes both escaped byte values; split across arbitrary reads.
+        # Timestamp includes raw SOF and 0x5B values; split across arbitrary reads.
         info = frame(14, struct.pack("<IBBB", 0x5B5A, 9, 3, 0))
         os.write(master, info[:5])
         pump()
@@ -290,18 +302,47 @@ def test_navigation_posture_and_referee_serial_mapping():
         wait(lambda: len(aim_outgoing) > count and aim_outgoing[-1][8] == 0)
 
         payload = struct.pack(
-            "<IB4f5fH", 0x5B5A, 1, 1.0, 0.0, 0.0, 0.0, 0.2, 0.3, -0.1, -0.2, 22.0, 17
+            "<I4f5f", 0x5B5A, 1.0, 0.0, 0.0, 0.0, 0.2, 0.3, -0.1, -0.2, 22.0
         )
         packet = frame(2, payload)
+        assert len(packet) == 46 and packet[1] == 40
         os.write(master, packet[:7])
         pump()
         os.write(master, packet[7:])
         wait(lambda: samples["aim"])
         feedback = samples["aim"][-1]
         assert list(feedback.q) == [1.0, 0.0, 0.0, 0.0]
-        assert feedback.mode == 1 and feedback.bullet_count == 17
+        assert not hasattr(feedback, "mode") and not hasattr(feedback, "bullet_count")
         assert abs(feedback.bullet_speed - 22) < 1e-5
         assert abs(feedback.pitch_vel + 0.2) < 1e-5
+        # The old 49-byte layout must not be mistaken for the shortened upload.
+        count = len(samples["aim"])
+        old_payload = struct.pack(
+            "<IB4f5fH", 1, 1, 1.0, 0.0, 0.0, 0.0, 0.2, 0.3, -0.1, -0.2, 22.0, 17
+        )
+        os.write(master, frame(2, old_payload) + packet)
+        wait(lambda: len(samples["aim"]) > count)
+        end = time.monotonic() + 0.1
+        while time.monotonic() < end:
+            pump()
+        assert len(samples["aim"]) == count + 1, "old upload layout was accepted"
+        # Continuous world yaw must survive the bridge, even outside [-pi, pi].
+        continuous = frame(
+            2,
+            struct.pack(
+                "<I9f", 1234, 0.5, 0.5, -0.5, 0.5, 7.25, -0.6, 0.11, 0.12, 18.5
+            ),
+        )
+        assert continuous[:3] == bytes([0x5A, 0x28, 0x02]) and len(continuous) == 46
+        os.write(master, continuous)
+        wait(lambda: abs(samples["aim"][-1].yaw - 7.25) < 1e-5)
+        snapshot = samples["aim"][-1]
+        assert list(snapshot.q) == [0.5, 0.5, -0.5, 0.5]
+        assert abs(snapshot.yaw_vel + 0.6) < 1e-5
+        assert (
+            abs(snapshot.pitch - 0.11) < 1e-5 and abs(snapshot.pitch_vel - 0.12) < 1e-5
+        )
+        assert snapshot.bullet_speed == 18.5
         generic = struct.pack("<I", 1) + struct.pack("<10sBf", b"probe", 0, 0.75)
         generic += bytes(9 * 15)
         os.write(master, frame(1, generic))
@@ -311,43 +352,111 @@ def test_navigation_posture_and_referee_serial_mapping():
         wait(lambda: samples["pid"])
         assert abs(samples["pid"][-1].data - 0.3) < 1e-5
 
-        os.write(master, frame(7, struct.pack("<IBH", 1, 4, 300)))
-        os.write(
-            master,
-            frame(
-                11,
-                struct.pack(
-                    "<IBBHHHHHfffBHH",
-                    1,
-                    7,
-                    1,
-                    180,
-                    400,
-                    40,
-                    400,
-                    360,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0,
-                    12,
-                    3,
-                ),
+        # Golden frame from the firmware document: 0x5A/0x5B in the timestamp are raw.
+        golden = bytes.fromhex("5A 07 07 2E 5A 5B 00 00 04 2C 01 AE FE")
+        os.write(master, golden[:5])
+        pump()
+        assert not samples["game"], "half frame was published"
+        os.write(master, golden[5:])
+        wait(lambda: samples["game"])
+        game = samples["game"][-1]
+        assert (game.timestamp_ms, game.game_progress, game.stage_remain_time_s) == (
+            0x5B5A,
+            4,
+            300,
+        )
+
+        event = frame(4, struct.pack("<III", 0x5B5A, 0x5B5A0001, 0x0FFF0000))
+        hp_values = (500, 300, 200, 0, 0, 0, 0, 0, 5000, 4000, 1500, 1600)
+        hp = frame(6, struct.pack("<IH12H", 0x5B5A, 0x0F0F, *hp_values))
+        rfid = frame(
+            10,
+            struct.pack(
+                "<IIH", 0x5B5A, (1 << 0) | (1 << 11) | (1 << 12) | (1 << 13), 0x5B5A
             ),
         )
-        os.write(master, frame(10, struct.pack("<II", 1, 1 << 19)))
-        wait(lambda: samples["game"] and samples["robot"] and samples["rfid"])
+        buff = frame(15, struct.pack("<IBHBBH", 0x5B5A, 10, 1000, 20, 30, 400))
+        assert [len(packet) for packet in (event, hp, golden, rfid, buff)] == [
+            18,
+            36,
+            13,
+            16,
+            17,
+        ]
+        # Multiple frames in one write, split in the next frame's header.
+        combined = event + hp + rfid + buff
+        os.write(master, combined[: len(event) + 2])
+        pump()
+        os.write(master, combined[len(event) + 2 :])
+        wait(lambda: all(samples[key] for key in ("event", "hp", "rfid", "buff")))
+        assert (samples["event"][-1].event_data, samples["event"][-1].event_data_2) == (
+            0x5B5A0001,
+            0x0FFF0000,
+        )
+        actual_hp = samples["hp"][-1]
+        fields = (
+            "red_1_hp",
+            "red_3_hp",
+            "red_4_hp",
+            "red_7_hp",
+            "blue_1_hp",
+            "blue_3_hp",
+            "blue_4_hp",
+            "blue_7_hp",
+            "red_base_hp",
+            "blue_base_hp",
+            "outpost_r_hp",
+            "outpost_b_hp",
+        )
+        assert actual_hp.hp_valid_mask == 0x0F0F
+        assert tuple(getattr(actual_hp, field) for field in fields) == hp_values
+        assert not hasattr(actual_hp, "red_2_robot_hp")
+        assert (samples["rfid"][-1].status, samples["rfid"][-1].status_2) == (
+            0x3801,
+            0x5B5A,
+        )
+        actual_buff = samples["buff"][-1]
         assert (
-            samples["game"][-1].game_progress,
-            samples["game"][-1].stage_remain_time,
-        ) == (4, 300)
-        robot = samples["robot"][-1]
-        assert (
-            robot.current_hp,
-            robot.shooter_17mm_1_barrel_heat,
-            robot.projectile_allowance_17mm,
-        ) == (180, 360, 12)
-        assert samples["rfid"][-1].friendly_supply_zone_non_exchange
+            actual_buff.recovery_percent,
+            actual_buff.cooling_value,
+            actual_buff.defence_percent,
+            actual_buff.vulnerability_percent,
+            actual_buff.attack_percent,
+        ) == (10, 1000, 20, 30, 400)
+        assert not hasattr(actual_buff, "remaining_energy")
+        assert all(
+            samples[key][-1].timestamp_ms == 0x5B5A
+            for key in ("event", "hp", "rfid", "buff")
+        )
+
+        # The bridge must preserve missing-vs-zero semantics, not invent HP validity.
+        for mask in (0x0FF0, 0x0C00):
+            os.write(master, frame(6, struct.pack("<IH12H", 77, mask, *([0] * 12))))
+            wait(lambda: samples["hp"][-1].hp_valid_mask == mask)
+            assert samples["hp"][-1].blue_7_hp == samples["hp"][-1].red_7_hp == 0
+
+        # Reject bad headers/CRC/lengths and the old buff ID, then recover the next frame.
+        bad_header = bytearray(golden)
+        bad_header[3] ^= 1
+        bad_crc = bytearray(golden)
+        bad_crc[-1] ^= 1
+        before = {key: len(samples[key]) for key in ("game", "event", "buff")}
+        os.write(
+            master,
+            b"\x00\x5B\x02"
+            + bad_header
+            + bad_crc
+            + frame(4, struct.pack("<IH", 1, 0))
+            + frame(13, struct.pack("<IBHBBH", 1, 10, 1000, 20, 30, 400))
+            + golden,
+        )
+        wait(lambda: len(samples["game"]) > before["game"])
+        end = time.monotonic() + 0.1
+        while time.monotonic() < end:
+            pump()
+        assert len(samples["game"]) == before["game"] + 1
+        assert len(samples["event"]) == before["event"]
+        assert len(samples["buff"]) == before["buff"]
     finally:
         process.terminate()
         try:

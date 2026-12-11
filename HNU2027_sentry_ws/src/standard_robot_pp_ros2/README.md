@@ -127,18 +127,18 @@ colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
 
 | 类别 | 下发 | 上传 |
 |---|---|---|
-| 自瞄 | SP mode、yaw/yaw_vel/yaw_acc、pitch/pitch_vel/pitch_acc | SP mode、q[4]、yaw/yaw_vel、pitch/pitch_vel、bullet_speed、bullet_count |
+| 自瞄 | SP mode、yaw/yaw_vel/yaw_acc、pitch/pitch_vel/pitch_acc | q[4]、yaw/yaw_vel、pitch/pitch_vel、bullet_speed |
 | 导航 | vx/vy/wz | 实际 vx/vy/wz |
 | 关节 | 无 | pitch、yaw、big_yaw |
 | 姿态 | tid、command | tid、state、error_code |
-| 裁判系统 | 无 | 原事件、血量、比赛、位置、RFID、机器人状态、增益 |
+| 裁判系统 | 无 | 当前固件五包：场地、有效血量、比赛进度、RFID、本车增益 |
 | 机器人信息 | 无 | 原部件型号和部件状态 |
 | 调试 | 无 | 原通用调试和 PID 调试数据 |
 
 扫描、底盘自旋、大 yaw 补偿、回中、折叠、展开及控制权仲裁均由下位机执行。
-上位机不发送扫描请求，不根据姿态状态修改自瞄请求。自瞄下发 mode：
-0 不控制，1 控制不开火，2 控制且开火；上传 mode 沿用 SP 的
-0 空闲、1 自瞄、2 小符、3 大符。上传/下发 mode 不是同一枚举。
+上位机不规划扫描轨迹，不根据姿态状态修改自瞄请求。自瞄下发 mode：
+0 巡检请求，1 跟踪不开火，2 跟踪且开火。上传不再包含 mode 或累计发弹数；
+SP 启动即进行自瞄，沿用原反馈过期处理，下位机仍负责实际控制权仲裁。
 不增加 control_request、fire_request、target_valid、序号或有效期字段。
 
 ### 帧格式与布局
@@ -147,23 +147,42 @@ colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
 `frame_header(4) + time_stamp(4) + data(n) + CRC16(2)`。
 LEN 包括原有 time_stamp，整帧长度为 LEN+6；time_stamp 保留原公共帧字段，
 不属于新增 SP 业务字段。当前发送时间戳继续保留原初始化值0，未新增时钟同步。
-CRC 算法保持原实现。接收方向仍使用原转义：除首字节外，
-0x5A -> 0x5B 0x01，0x5B -> 0x5B 0x02；还原后校验。
-发送方向仍直接发送逻辑帧，不新增转义层。
+CRC 算法保持原实现：CRC8 初值 0xFF、反射多项式 0x8C；CRC16 初值 0xFFFF、
+反射多项式 0x8408，最终异或均为零。USB 双向均为原始字节，不转义 0x5A/0x5B。
+接收先寻找候选 SOF，CRC8 通过后按 LEN+6 收满，再校验 CRC16、核对对应 ID 的长度。
+帧内 SOF 属于数据，不能重新开始组帧；接收器跨读取保存半帧，逐帧处理连续数据。
 
 | 方向 | ID | 结构体 | LEN | 总长 | data 字段顺序 |
 |---|---|---|---|---|---|
 | 下发 | 0x01 | SendNavigationCmdData | 16 | 22 | vx, vy, wz（3×float32） |
 | 下发 | 0x02 | SendAutoAimCmdData | 29 | 35 | mode(uint8), yaw, yaw_vel, yaw_acc, pitch, pitch_vel, pitch_acc（6×float32） |
 | 下发 | 0x03 | SendPostureCmdData | 6 | 12 | tid(uint8), command(uint8) |
-| 上传 | 0x02 | ReceiveAutoAimData | 43 | 49 | mode(uint8), q[4](float32,wxyz), yaw, yaw_vel, pitch, pitch_vel, bullet_speed（5×float32）, bullet_count(uint16) |
+| 上传 | 0x02 | ReceiveAutoAimData | 40 | 46 | q[4](float32,wxyz), yaw, yaw_vel, pitch, pitch_vel, bullet_speed（5×float32） |
 | 上传 | 0x03 | ReceiveRobotInfoData | 7 | 13 | 原 type(2字节), 原 state(1字节) |
 | 上传 | 0x08 | ReceiveRobotMotionData | 16 | 22 | vx, vy, wz（3×float32） |
 | 上传 | 0x0C | ReceiveJointState | 16 | 22 | pitch, yaw, big_yaw（3×float32） |
 | 上传 | 0x0E | ReceivePostureState | 7 | 13 | tid, state, error_code（3×uint8） |
 
-裁判包 ID 0x04/0x06/0x07/0x09/0x0A/0x0B/0x0D、通用调试0x01、PID调试0x05
-的结构和 CRC 保持不变。PID调试使用原 fdb/ref/pid_out 发布到 serial/debug 对应话题。
+当前裁判协议来自《裁判系统USB上报协议.md》，对应 sentary26.9-main 主控上报：
+
+| ID | 结构体 | LEN | 总长 | data 字段顺序 |
+|---|---|---|---|---|
+| 0x04 | ReceiveEventData | 12 | 18 | event_data(uint32), event_data_2(uint32) |
+| 0x06 | ReceiveAllRobotHpData | 30 | 36 | hp_valid_mask(uint16), red_1/3/4/7_hp, blue_1/3/4/7_hp, red_base_hp, blue_base_hp, outpost_r_hp, outpost_b_hp（12×uint16） |
+| 0x07 | ReceiveGameStatusData | 7 | 13 | game_progress(uint8), stage_remain_time_s(uint16) |
+| 0x0A | ReceiveRfidStatus | 10 | 16 | status(uint32), status_2(uint16) |
+| 0x0F | ReceiveBuff | 11 | 17 | recovery_percent(uint8), cooling_value(uint16), defence_percent(uint8), vulnerability_percent(uint8), attack_percent(uint16) |
+
+五包的 timestamp_ms 是主控组包时的本地毫秒数，原样写入对应 ROS 消息，不当作 ROS 系统时间。
+HP 有效掩码 bit 0..11 与上表十二个血量逐项对应，bit 12..15 保留。
+有效位为 0 表示缺失，即使数值为 0 也不能解释为被击毁；有效位为 1 的零值才表示零血量。
+己方阵营已知时，红方掩码 0x0F0F、蓝方 0x0FF0；未知时仅 R/B 前哨有效，掩码 0x0C00。
+场地与 RFID 保留两段原始位图，不继续使用旧版位域。RFID status 的 bit 0/11/12/13
+分别为己方补给区、R 高地、B 高地、中央控制区。增益冷却值是每秒增加的冷却量，不是倍率；
+当前包不包含 remaining_energy，旧增益 ID 0x0D 不再接收。
+旧 0x09 位置和 0x0B RobotStatus 的代码保留，但这份五包文档没有定义它们，
+本次比赛树不依赖其热量、弹量、伤害原因等数据，不从五包拼造 RobotStatus。
+通用调试0x01、PID调试0x05业务结构保持不变；PID使用原 fdb/ref/pid_out 发布到 serial/debug。
 删除旧 SendRobotCmdData、ReceiveImuData；原 IMU业务由 SP四元数和云台数据替代；
 RobotMotion不再含big_yaw，RobotInfo不再含posture。旧包不是兼容入口。
 
@@ -174,7 +193,7 @@ RobotMotion不再含big_yaw，RobotInfo不再含posture。旧包不是兼容入�
 | cmd_vel | 订阅 | geometry_msgs/msg/Twist | 导航命令包 |
 | cmd_auto_aim | 订阅 | pb_rm_interfaces/msg/AutoAimCmd | SP字段逐项写入自瞄命令包 |
 | robot_base/posture_cmd | 订阅 | rmoss_interfaces/msg/PostureCmd | 姿态请求包 |
-| serial/auto_aim | 发布 | pb_rm_interfaces/msg/AutoAimData | 完整 SP 上传业务字段；header.stamp为主机接收时间 |
+| serial/auto_aim | 发布 | pb_rm_interfaces/msg/AutoAimData | 精简自瞄上传字段；header.stamp为主机接收时间 |
 | serial/robot_motion | 发布 | geometry_msgs/msg/Twist | 只含实际底盘运动 |
 | serial/chassis_joint_state | 发布 | sensor_msgs/msg/JointState | 关节包 big_yaw |
 | serial/gimbal_joint_state | 发布 | sensor_msgs/msg/JointState | 关节包pitch/yaw及自瞄包pitch/yaw，按原TF命名分别发布 |
@@ -189,7 +208,7 @@ RobotMotion不再含big_yaw，RobotInfo不再含posture。旧包不是兼容入�
 启动时不发送姿态请求，不将默认值解释为展开。未收到自瞄消息时不生成自瞄命令。
 旧 cmd_gimbal_joint/cmd_shoot/tracker/target 不再用于拼装下发数据，
 正式 launch 不启动 gimbal_manager；其源码和独立可执行程序保留。
-SP的ROS适配由后续自瞄侧实现，本次只完成standpp收发接口。
+SP 的 RosGimbal 通过 serial/auto_aim 和 cmd_auto_aim 连接本节点。
 
 ### 导航、关节与姿态约定
 
@@ -218,4 +237,27 @@ TUNNEL由下位机停止自旋、回中、折叠；NORMAL展开后恢复自主�
 构建 pb_rm_interfaces、standard_robot_pp_ros2，加载对应 install/setup.bash 后运行
 `python3 -m pytest src/standard_robot_pp_ros2/test/test_serial_bridge.py -q`。
 原PTY测试现覆盖独立导航/姿态、自瞄字段映射、关节与运动分离、机器人信息、PID和裁判数据，
-保持长度/CRC/转义验证，不打开硬件。数据包变化需要电控同步实现，原固件不能直接使用。
+验证文档黄金帧、原始字节、长度/CRC、半帧与连续多帧，以及五种裁判消息；不打开硬件。数据包变化需要电控同步实现，原固件不能直接使用。
+
+自瞄上传当前固定为 46 字节（LEN=40）：q 位于偏移 8..23，yaw 为 24..27，yaw_vel 为 28..31，
+pitch 为 32..35，pitch_vel 为 36..39，bullet_speed 为 40..43，CRC16 为 44..45。
+CRC16 覆盖前 44 字节；CRC8、0x5A、0x02、原始字节传输和公共时间戳位置保持不变。
+旧 49 字节自瞄上传布局不再接受，下位机必须同步修改。下发仍为原 35 字节并保留 mode。
+
+### 0x02 上下行约定
+
+按方向选择布局：上传46字节、LEN=40(0x28)，下发35字节、LEN=29(0x1D)。
+四元数按 wxyz；float32 为 IEEE754 小端；角度 rad、角速度 rad/s、加速度 rad/s^2。
+上传 yaw 为云台对地连续 yaw，pitch 为对地 pitch，不在桥接层归一化或改符号；
+bullet_speed 为裁判系统最近一次实测弹速。timestamp_ms 是主控反馈快照的毫秒时间，
+接收结构保留此字段；现有 ROS header.stamp 仍为主机接收时间，本次不新增主控时钟同步。
+下发 time_stamp 按现有逻辑填充，当前初始化为0，主控原样保存，不作为角度或指令模式。
+上下行均为原始连续字节流，帧内的 0x5A/0x5B 原样保留，CRC16 低字节先发。
+
+| 下发 mode | 请求 | 主控自动模式中的处理 |
+|---|---|---|
+| 0 | 巡检 | 撤销目标跟踪和自动发射武装，转入主控巡检逻辑 |
+| 1 | 跟踪不开火 | 采用六个目标量，机构条件满足后允许摩擦轮准备 |
+| 2 | 跟踪且开火 | 采用六个目标量，机构条件满足后请求连续拨弹 |
+
+SP仍按 control ? (fire ? 2 : 1) : 0 编码；巡检轨迹、机构条件、摩擦轮与拨弹控制由主控实现。

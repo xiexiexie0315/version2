@@ -53,8 +53,7 @@ void RosGimbal::callback(const pb_rm_interfaces::msg::AutoAimData::SharedPtr msg
     if (samples_.size() > 1000) samples_.pop_front();
     last_rx_ = stamp;
     state_ = {msg->yaw, msg->yaw_vel, msg->pitch, msg->pitch_vel,
-              msg->bullet_speed, msg->bullet_count};
-    mode_ = msg->mode <= 3 ? static_cast<GimbalMode>(msg->mode) : GimbalMode::IDLE;
+              msg->bullet_speed};
   }
   feedback_cv_.notify_all();
 }
@@ -67,9 +66,9 @@ GimbalMode RosGimbal::mode() const
 {
   std::lock_guard<std::mutex> lock(mutex_);
   return !samples_.empty() && std::chrono::steady_clock::now() - last_rx_ < 100ms
-           ? mode_ : GimbalMode::IDLE;
+           ? GimbalMode::AUTO_AIM : GimbalMode::IDLE;
 }
-GimbalState RosGimbal::state() const
+RosGimbal::State RosGimbal::state() const
 {
   std::lock_guard<std::mutex> lock(mutex_);
   return state_;
@@ -113,6 +112,7 @@ void RosGimbal::send(bool control, bool fire, float yaw, float yaw_vel, float ya
                      float pitch, float pitch_vel, float pitch_acc)
 {
   pb_rm_interfaces::msg::AutoAimCmd msg;
+  // The MCU handles inspection, tracking, friction-wheel preparation and fire arbitration.
   msg.mode = control ? (fire ? 2 : 1) : 0;
   msg.yaw = yaw;
   msg.yaw_vel = yaw_vel;

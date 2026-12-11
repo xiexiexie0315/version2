@@ -142,44 +142,48 @@ Parameters:
 
 #### IsRfidDetected
 
-通过 GlobalBlackboard 获取实时的 `pb_rm_interfaces::msg::RfidStatus` 类型数据，判断机器人是否检测到指定的 RFID 标签。该条件节点会根据输入端口的配置，检查以下几个位置的 RFID 状态：
+读取 `pb_rm_interfaces::msg::RfidStatus` 的两段原始位图。
+`key_port` 默认 `{@referee_rfidStatus}`，以下任意一个选中区域的状态位为 1 则成功：
 
-- `key_port`：从 GlobalBlackboard 获取 `RfidStatus` 消息
-- `friendly_fortress_gain_point`：己方堡垒增益点
-- `friendly_supply_zone_non_exchange`：己方与兑换区不重叠的补给区 / RMUL 补给区
-- `friendly_supply_zone_exchange`：己方与兑换区重叠的补给区
-- `center_gain_point`：中心增益点（仅 RMUL 适用）
+- `supply_zone`：己方补给区，status bit 0。
+- `r_highland_control_zone`：R 高地控制区，status bit 11。
+- `b_highland_control_zone`：B 高地控制区，status bit 12。
+- `central_control_zone`：中央控制区，status bit 13。
 
-如果任意一个配置为 `true` 的位置检测到 RFID 标签，则返回 `SUCCESS`，否则返回 `FAILURE`。
+旧补给区 bit 19 和旧堡垒、重叠补给区端口不再使用。
 
-#### IsStatusOK
+#### IsHpValid / IsStatusOK
 
-通过 GlobalBlackboard 获取实时的 `pb_rm_interfaces::msg::RobotStatus` 类型数据，判断机器人的状态是否正常。该条件节点会根据输入端口的配置，检查以下几个条件：
+两者都读取 `pb_rm_interfaces::msg::GameRobotHP`，`key_port` 默认
+`{@referee_allRobotHP}`。当前固件只填写己方机器人血量：掩码 bit 3 对应 red_7_hp，
+bit 7 对应 blue_7_hp，仅一侧有效时确定本车哨兵血量。
+`IsHpValid` 检查本车血量是否有有效数据；`IsStatusOK` 检查有效血量是否达到 `hp_min`。
+有效位为 0 的数值是缺失，不能按零血量处理。缺失时走等待分支；有效的零血量则参与阈值判断。
+当前五种裁判包没有枪口热量或剩余弹量，因此移除 `heat_max`、`ammo_min` 端口和参数。
+`IsAttacked` 仍是旧 RobotStatus 的历史节点，当前五包不能提供装甲受击原因和编号，
+不在比赛树启用，也不把普通掉血转换成装甲受击。旧 dev_rm 中的受击测试需要另有真实伤害数据。
 
-- `key_port`：从 GlobalBlackboard 获取 `RobotStatus` 消息
-- `hp_min`：最低血量
-- `heat_max`：最大发射机构的射击热量
-- `ammo_min`：最小弹丸允许发弹量
-
-如果机器人的 HP、热量和弹药量都在预期范围内，则返回 `SUCCESS`，否则返回 `FAILURE`。
+`GameStatus` 剩余时间字段使用 `stage_remain_time_s`，比赛阶段仍为 0..5。
+场地和增益原始数据继续进入黑板，本次不新增占点或增益决策。
+五种裁判消息中的 timestamp_ms 保留主控毫秒计数，不用于新增校时或超时规则。
 
 
 ## RMUL 2027 固定点位比赛树
 
 比赛入口为 `rmul_2027`，树持续运行直到失败或客户端取消。所有比赛选择均写在
 `behavior_trees/rmul_2027.xml`，服务器只订阅消息、初始化全局黑板和下发参数。
-沿用原 PB 的 `IsGameStatus`、`IsStatusOK`、`IsRfidDetected` 和 `PubNav2Goal`；
+使用 `IsHpValid`、`IsGameStatus`、`IsStatusOK`、`IsRfidDetected` 和 `PubNav2Goal`；
 不新增取消导航节点，不修改裁判模拟发布程序或下位机姿态控制。
 
 - 比赛未进行时不发布导航目标，向原导航平移输入发布零速度。已有 Nav2 目标不会因停止发布而自动取消；
   这保持原 PB 的发布方式，并不承诺比赛结束时已经取消所有旧导航任务。
 - 首次正常出发执行已有过洞子树；开始前记为已使用。穿越失败退回成功后仍算用过，后续全部普通导航。
-- 过洞进行期间不被低血量、缺弹或热量变化改派补给；出洞或退回、恢复普通姿态后，下一轮再检查自身状态。
+- 过洞进行期间不被低血量改派补给；出洞或退回、恢复普通姿态后，下一轮再检查自身状态。
 - 机构、退回、地图确认失败直接结束任务，不被持续循环强制变成成功。
 - 普通往返发布中央点或补给点；补给 RFID 确认进入后不再发布补给目标，等待恢复。
   旧导航仍可继续走到区内固定点，因此补给目标必须放在补给区内部。
 - 回补给条件与恢复条件分别设置；已经进入补给流程时，必须满足恢复条件才再次去中央。
-- 未收到机器人状态或 RFID 时先等待，不把消息缺失当成低血量。
+- 未收到血量或 RFID，或本车哨兵血量有效位缺失时先等待，不把缺失当成低血量。
 - 比赛记忆保存在全局黑板：`match_first_departure_pending`、`match_resupplying`。
   重新发送执行命令不重置；观察到新的准备阶段才重置。
   服务进程重启不保留这些内存值，不能把程序重启当作同场比赛的可靠续跑。
@@ -203,12 +207,8 @@ match_navigation:
   max_remain_time: 420
   return:
     hp_min: 200
-    ammo_min: 0
-    heat_max: 350
   recover:
     hp_min: 350
-    ammo_min: 0
-    heat_max: 250
 ~~~
 
 当前按 RMUL 2027 三维场地与配套 map 的坐标，中央抢占点设为 (0.0, 0.0)，
@@ -217,8 +217,7 @@ match_navigation:
 这只设置 Gazebo 出生位置和行为树目标，不会自动发布定位初始位姿；RViz 初始化定位时，
 应把机器人放在同一蓝色中心位置，初始朝向沿 map 的 +X。补给 RFID 仍需由裁判数据确认。
 如果清空必需点位，服务器仍会拒绝任务，防止误用空坐标。
-两组状态数值是待审核初值，不是已确认比赛策略；`ammo_min: 0` 表示不因缺弹触发。
-应满足恢复血量、弹量不低于回补给阈值，恢复热量不高于回补给阈值。
+当前血量阈值保持原值：低于 200 返回补给，达到 350 恢复出发。恢复阈值不低于返航阈值。
 中央 RFID 不承担到点判定，普通导航继续使用 Nav2 自己的到点逻辑。
 
 标定当前 map 下的两个固定点：
@@ -316,3 +315,11 @@ enemy_tunnel，goal 为最终目标。客户端 repeat=false；比赛入口持�
 洞道命令使用 `tunnel_gate/cmd`，全局和局部图层订阅同一命令；只有两者反馈的
 `request_id`、`applied_request_id` 都匹配本次命令且地图已生效，动作才成功。
 接口由顶层 `nav2_params.yaml` 下发，不使用单独的过洞参数文件。
+
+### 裁判协议适配验证
+
+`test_referee_conditions` 验证缺失/有效零血量、红蓝本车血量、阈值边界、RFID 新位号和比赛阶段。
+`test_match_workflow` 用当前 GameRobotHP/RfidStatus 消息验证比赛门控、补给恢复、无有效血量等待，
+并回归既有机构、过洞、取消和比赛记忆流程；不再发布伪造的热量或弹量。
+实车总参数默认 rmul_2025，仿真统一参数默认 rmul_2027；本次同步其节点接口，不切换默认入口。
+裁判 USB、ROS 消息和使用它们的节点需一起重新编译；仅替换其中一端不能混用新旧字段。

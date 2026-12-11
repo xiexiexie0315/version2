@@ -20,6 +20,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "standard_robot_pp_ros2/crc8_crc16.hpp"
+
 namespace standard_robot_pp_ros2
 {
 const uint8_t SOF_RECEIVE = 0x5A;
@@ -38,7 +40,7 @@ const uint8_t ID_GROUND_ROBOT_POSITION = 0x09;
 const uint8_t ID_RFID_STATUS = 0x0A;
 const uint8_t ID_ROBOT_STATUS = 0x0B;
 const uint8_t ID_JOINT_STATE = 0x0C;
-const uint8_t ID_BUFF = 0x0D;
+const uint8_t ID_BUFF = 0x0F;
 const uint8_t ID_POSTURE_STATE = 0x0E;
 // Send
 const uint8_t ID_NAVIGATION_CMD = 0x01;
@@ -48,46 +50,31 @@ const uint8_t ID_POSTURE_CMD = 0x03;
 const uint8_t DEBUG_PACKAGE_NUM = 10;
 const uint8_t DEBUG_PACKAGE_NAME_LEN = 10;
 
-// Restores one frame across arbitrary serial read boundaries.
-class EscapedFrameReader
+// Collects raw USB bytes across reads; SOF bytes inside a frame are payload.
+class FrameReader
 {
 public:
   bool push(uint8_t byte)
   {
-    if (byte == SOF_RECEIVE) {
-      reset();
-      frame_.push_back(byte);
-      return false;
-    }
-    if (frame_.empty()) {
-      return false;
-    }
-    if (escape_) {
-      escape_ = false;
-      if (byte != 0x01 && byte != 0x02) {
-        reset();
-        return false;
-      }
-      byte = byte == 0x01 ? SOF_RECEIVE : 0x5B;
-    } else if (byte == 0x5B) {
-      escape_ = true;
+    if (frame_.empty() && byte != SOF_RECEIVE) {
       return false;
     }
     frame_.push_back(byte);
-    return frame_.size() == static_cast<std::size_t>(frame_[1]) + 6;
+    if (frame_.size() == 4) {
+      if (frame_[1] < 4 || !crc8::verify_CRC8_check_sum(frame_.data(), 4)) {
+        frame_.erase(frame_.begin(), std::find(frame_.begin() + 1, frame_.end(), SOF_RECEIVE));
+        return false;
+      }
+    }
+    return frame_.size() >= 4 && frame_.size() == static_cast<std::size_t>(frame_[1]) + 6;
   }
 
-  void reset()
-  {
-    frame_.clear();
-    escape_ = false;
-  }
+  void reset() { frame_.clear(); }
 
   const std::vector<uint8_t> & frame() const { return frame_; }
 
 private:
   std::vector<uint8_t> frame_;
-  bool escape_ = false;
 };
 
 struct HeaderFrame
@@ -117,21 +104,19 @@ struct ReceiveDebugData
   uint16_t checksum;
 } __attribute__((packed));
 
-// 自瞄数据包：业务字段与 SP GimbalToVision 一致。
+// 自瞄上传：四元数、角度/角速度和弹速，不含工作模式与累计发弹数。
 struct ReceiveAutoAimData
 {
   HeaderFrame frame_header;
-  uint32_t time_stamp;
+  uint32_t timestamp_ms;  // 主控云台反馈快照的本地毫秒时间。
   struct
   {
-    uint8_t mode;
     float q[4];  // wxyz
-    float yaw;
+    float yaw;   // 对地连续 yaw，rad。
     float yaw_vel;
-    float pitch;
+    float pitch;  // 对地 pitch，rad。
     float pitch_vel;
-    float bullet_speed;
-    uint16_t bullet_count;
+    float bullet_speed;  // 裁判系统最近一次实测弹速，m/s。
   } __attribute__((packed)) data;
   uint16_t crc;
 } __attribute__((packed));
@@ -171,29 +156,15 @@ struct ReceiveRobotInfoData
   uint16_t crc;
 } __attribute__((packed));
 
-// 事件数据包
+// 场地信息：裁判 0x0101 两段原始位图。
 struct ReceiveEventData
 {
   HeaderFrame frame_header;
-  uint32_t time_stamp;
-
+  uint32_t timestamp_ms;
   struct
   {
-    uint8_t non_overlapping_supply_zone : 1;
-    uint8_t overlapping_supply_zone : 1;
-    uint8_t supply_zone : 1;
-
-    uint8_t small_energy : 1;
-    uint8_t big_energy : 1;
-
-    uint8_t central_highland : 2;
-    uint8_t reserved1 : 1;
-
-    uint8_t trapezoidal_highland : 2;
-
-    uint8_t center_gain_zone : 2;
-
-    uint8_t reserved2 : 4;
+    uint32_t event_data;
+    uint32_t event_data_2;
   } __attribute__((packed)) data;
   uint16_t crc;
 } __attribute__((packed));
@@ -213,46 +184,40 @@ struct ReceivePidDebugData
   uint16_t crc;
 } __attribute__((packed));
 
-// 全场机器人hp信息数据包
+// 双方血量：有效位为 0 表示缺失，为 1 的零血量才表示裁判报出零值。
 struct ReceiveAllRobotHpData
 {
   HeaderFrame frame_header;
-  uint32_t time_stamp;
-
+  uint32_t timestamp_ms;
   struct
   {
-    uint16_t red_1_robot_hp;
-    uint16_t red_2_robot_hp;
-    uint16_t red_3_robot_hp;
-    uint16_t red_4_robot_hp;
-    uint16_t red_7_robot_hp;
-    uint16_t red_outpost_hp;
+    uint16_t hp_valid_mask;
+    uint16_t red_1_hp;
+    uint16_t red_3_hp;
+    uint16_t red_4_hp;
+    uint16_t red_7_hp;
+    uint16_t blue_1_hp;
+    uint16_t blue_3_hp;
+    uint16_t blue_4_hp;
+    uint16_t blue_7_hp;
     uint16_t red_base_hp;
-
-    uint16_t blue_1_robot_hp;
-    uint16_t blue_2_robot_hp;
-    uint16_t blue_3_robot_hp;
-    uint16_t blue_4_robot_hp;
-    uint16_t blue_7_robot_hp;
-    uint16_t blue_outpost_hp;
     uint16_t blue_base_hp;
+    uint16_t outpost_r_hp;
+    uint16_t outpost_b_hp;
   } __attribute__((packed)) data;
-
   uint16_t crc;
 } __attribute__((packed));
 
-// 比赛信息数据包
+// 比赛进度与当前阶段剩余秒数。
 struct ReceiveGameStatusData
 {
   HeaderFrame frame_header;
-  uint32_t time_stamp;
-
+  uint32_t timestamp_ms;
   struct
   {
     uint8_t game_progress;
-    uint16_t stage_remain_time;
+    uint16_t stage_remain_time_s;
   } __attribute__((packed)) data;
-
   uint16_t crc;
 } __attribute__((packed));
 
@@ -299,39 +264,15 @@ struct ReceiveGroundRobotPosition
   uint16_t crc;
 } __attribute__((packed));
 
-// RFID 状态数据包
+// RFID 状态：裁判 0x0209 两段原始位图。
 struct ReceiveRfidStatus
 {
   HeaderFrame frame_header;
-  uint32_t time_stamp;
-
+  uint32_t timestamp_ms;
   struct
   {
-    uint32_t base_gain_point : 1;
-    uint32_t central_highland_gain_point : 1;
-    uint32_t enemy_central_highland_gain_point : 1;
-    uint32_t friendly_trapezoidal_highland_gain_point : 1;
-    uint32_t enemy_trapezoidal_highland_gain_point : 1;
-    uint32_t friendly_fly_ramp_front_gain_point : 1;
-    uint32_t friendly_fly_ramp_back_gain_point : 1;
-    uint32_t enemy_fly_ramp_front_gain_point : 1;
-    uint32_t enemy_fly_ramp_back_gain_point : 1;
-    uint32_t friendly_central_highland_lower_gain_point : 1;
-    uint32_t friendly_central_highland_upper_gain_point : 1;
-    uint32_t enemy_central_highland_lower_gain_point : 1;
-    uint32_t enemy_central_highland_upper_gain_point : 1;
-    uint32_t friendly_highway_lower_gain_point : 1;
-    uint32_t friendly_highway_upper_gain_point : 1;
-    uint32_t enemy_highway_lower_gain_point : 1;
-    uint32_t enemy_highway_upper_gain_point : 1;
-    uint32_t friendly_fortress_gain_point : 1;
-    uint32_t friendly_outpost_gain_point : 1;
-    uint32_t friendly_supply_zone_non_exchange : 1;
-    uint32_t friendly_supply_zone_exchange : 1;
-    uint32_t friendly_big_resource_island : 1;
-    uint32_t enemy_big_resource_island : 1;
-    uint32_t center_gain_point : 1;
-    uint32_t reserved : 8;
+    uint32_t status;
+    uint16_t status_2;
   } __attribute__((packed)) data;
   uint16_t crc;
 } __attribute__((packed));
@@ -397,22 +338,19 @@ struct ReceivePostureState
   uint16_t crc;
 } __attribute__((packed));
 
-// 机器人增益和底盘能量数据包
+// 本车增益：冷却值为每秒增加的冷却量，不是倍率。
 struct ReceiveBuff
 {
   HeaderFrame frame_header;
-  uint32_t time_stamp;
-
+  uint32_t timestamp_ms;
   struct
   {
-    uint8_t recovery_buff;
-    uint8_t cooling_buff;
-    uint8_t defence_buff;
-    uint8_t vulnerability_buff;
-    uint16_t attack_buff;
-    uint8_t remaining_energy;
+    uint8_t recovery_percent;
+    uint16_t cooling_value;
+    uint8_t defence_percent;
+    uint8_t vulnerability_percent;
+    uint16_t attack_percent;
   } __attribute__((packed)) data;
-
   uint16_t crc;
 } __attribute__((packed));
 /********************************************************/
@@ -440,7 +378,7 @@ struct SendAutoAimCmdData
   uint32_t time_stamp;
   struct
   {
-    uint8_t mode;  // 0: 不控制, 1: 控制不开火, 2: 控制且开火
+    uint8_t mode;  // 0: 巡检请求, 1: 跟踪不开火, 2: 跟踪且开火
     float yaw;
     float yaw_vel;
     float yaw_acc;
@@ -463,10 +401,36 @@ struct SendPostureCmdData
   uint16_t checksum;
 } __attribute__((packed));
 
+static_assert(sizeof(ReceiveEventData) == 18, "Event wire size must be 18");
+static_assert(sizeof(ReceiveAllRobotHpData) == 36, "HP wire size must be 36");
+static_assert(sizeof(ReceiveGameStatusData) == 13, "Game wire size must be 13");
+static_assert(sizeof(ReceiveRfidStatus) == 16, "RFID wire size must be 16");
+static_assert(sizeof(ReceiveBuff) == 17, "Buff wire size must be 17");
 static_assert(sizeof(SendNavigationCmdData) == 22, "Navigation wire size must be 22");
 static_assert(sizeof(SendAutoAimCmdData) == 35, "AutoAim command wire size must be 35");
 static_assert(sizeof(SendPostureCmdData) == 12, "Posture command wire size must be 12");
-static_assert(sizeof(ReceiveAutoAimData) == 49, "AutoAim wire size must be 49");
+static_assert(sizeof(ReceiveAutoAimData) == 46, "AutoAim wire size must be 46");
+static_assert(offsetof(ReceiveAutoAimData, timestamp_ms) == 4, "AutoAim timestamp offset");
+static_assert(offsetof(ReceiveAutoAimData, data.q) == 8, "AutoAim wxyz offset");
+static_assert(offsetof(ReceiveAutoAimData, data.yaw) == 24, "AutoAim yaw offset");
+static_assert(offsetof(ReceiveAutoAimData, data.yaw_vel) == 28, "AutoAim yaw velocity offset");
+static_assert(offsetof(ReceiveAutoAimData, data.pitch) == 32, "AutoAim pitch offset");
+static_assert(offsetof(ReceiveAutoAimData, data.pitch_vel) == 36, "AutoAim pitch velocity offset");
+static_assert(offsetof(ReceiveAutoAimData, data.bullet_speed) == 40, "AutoAim bullet speed offset");
+static_assert(offsetof(ReceiveAutoAimData, crc) == 44, "AutoAim feedback CRC16 offset");
+static_assert(offsetof(SendAutoAimCmdData, time_stamp) == 4, "AutoAim command timestamp offset");
+static_assert(offsetof(SendAutoAimCmdData, data.mode) == 8, "AutoAim command mode offset");
+static_assert(offsetof(SendAutoAimCmdData, data.yaw) == 9, "AutoAim command yaw offset");
+static_assert(
+  offsetof(SendAutoAimCmdData, data.yaw_vel) == 13, "AutoAim command yaw velocity offset");
+static_assert(
+  offsetof(SendAutoAimCmdData, data.yaw_acc) == 17, "AutoAim command yaw acceleration offset");
+static_assert(offsetof(SendAutoAimCmdData, data.pitch) == 21, "AutoAim command pitch offset");
+static_assert(
+  offsetof(SendAutoAimCmdData, data.pitch_vel) == 25, "AutoAim command pitch velocity offset");
+static_assert(
+  offsetof(SendAutoAimCmdData, data.pitch_acc) == 29, "AutoAim command pitch acceleration offset");
+static_assert(offsetof(SendAutoAimCmdData, checksum) == 33, "AutoAim command CRC16 offset");
 static_assert(sizeof(ReceiveRobotInfoData) == 13, "RobotInfo wire size must be 13");
 static_assert(sizeof(ReceiveRobotMotionData) == 22, "RobotMotion wire size must be 22");
 static_assert(sizeof(ReceiveJointState) == 22, "Joint wire size must be 22");

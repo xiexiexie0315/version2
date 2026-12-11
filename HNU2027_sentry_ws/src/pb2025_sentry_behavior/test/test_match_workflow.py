@@ -30,7 +30,7 @@ from nav2_msgs.msg import SpeedLimit
 from pb_rm_interfaces.msg import (
     GameStatus,
     RfidStatus,
-    RobotStatus,
+    GameRobotHP,
     TunnelGateCmd,
     TunnelGateState,
 )
@@ -61,20 +61,19 @@ class MatchPeers:
         self.state.state = PostureState.NORMAL_READY
         self.game = GameStatus()
         self.game.game_progress = GameStatus.PREPARATION
-        self.game.stage_remain_time = 300
-        self.robot = RobotStatus()
-        self.robot.current_hp = 400
-        self.robot.projectile_allowance_17mm = 100
-        self.robot.shooter_17mm_1_barrel_heat = 0
+        self.game.stage_remain_time_s = 300
+        self.hp = GameRobotHP()
+        self.hp.hp_valid_mask = 0x0FF0
+        self.hp.blue_7_hp = 400
         self.rfid = RfidStatus()
-        self.send_robot = True
+        self.send_hp = True
         self.send_rfid = True
         qos = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.game_pub = self.node.create_publisher(
             GameStatus, "referee/game_status", 10
         )
-        self.robot_pub = self.node.create_publisher(
-            RobotStatus, "referee/robot_status", 10
+        self.hp_pub = self.node.create_publisher(
+            GameRobotHP, "referee/all_robot_hp", 10
         )
         self.rfid_pub = self.node.create_publisher(
             RfidStatus, "referee/rfid_status", 10
@@ -159,13 +158,9 @@ class MatchPeers:
         params["navigation_task"]["supply_pose"] = "-4.0;3.5;0.0" if calibrated else ""
         params["match_navigation"]["return"] = {
             "hp_min": 200,
-            "ammo_min": 20,
-            "heat_max": 350,
         }
         params["match_navigation"]["recover"] = {
             "hp_min": 350,
-            "ammo_min": 80,
-            "heat_max": 250,
         }
         params["tunnel_navigation"]["posture_timeout"] = 1.0
         params["tunnel_navigation"]["gate_timeout"] = 1.0
@@ -206,8 +201,8 @@ class MatchPeers:
 
     def publish(self):
         self.game_pub.publish(self.game)
-        if self.send_robot:
-            self.robot_pub.publish(self.robot)
+        if self.send_hp:
+            self.hp_pub.publish(self.hp)
         if self.send_rfid:
             self.rfid_pub.publish(self.rfid)
         self.state.stamp = self.node.get_clock().now().to_msg()
@@ -253,7 +248,7 @@ class MatchPeers:
         self.events.append(("nav", index))
         if self.case == "cycle" and index == 1:
             # The match must finish the mechanism sequence before choosing supply.
-            self.robot.current_hp = 100
+            self.hp.blue_7_hp = 100
         deadline = time.monotonic() + (
             8.0
             if self.case in ("cancel_tunnel", "match_end_tunnel") and index == 1
@@ -282,10 +277,10 @@ class MatchPeers:
             time.sleep(0.02)
         raise AssertionError((self.events, self.log_path.read_text()))
 
-    def start(self):
+    def start(self, tree_name="rmul_2027"):
         assert self.client.wait_for_server(timeout_sec=10), self.log_path.read_text()
         goal = ExecuteTree.Goal()
-        goal.target_tree = "rmul_2027"
+        goal.target_tree = tree_name
         future = self.client.send_goal_async(goal)
         self.wait(future.done)
         self.handle = future.result()
@@ -322,6 +317,9 @@ class MatchPeers:
         "mechanism_fault",
         "uncalibrated",
         "missing_data",
+        "invalid_hp",
+        "zero_hp",
+        "red_hp",
         "cancel_tunnel",
         "match_end_tunnel",
     ],
@@ -333,8 +331,15 @@ def test_match_workflow(case):
         try:
             peers = MatchPeers(case, directory, calibrated=case != "uncalibrated")
             if case == "missing_data":
-                peers.send_robot = False
+                peers.send_hp = False
                 peers.send_rfid = False
+            if case in ("invalid_hp", "zero_hp"):
+                peers.hp.hp_valid_mask = 0x0C00
+                peers.hp.blue_7_hp = 0
+            if case == "red_hp":
+                peers.hp.hp_valid_mask = 0x0F0F
+                peers.hp.blue_7_hp = 0
+                peers.hp.red_7_hp = 400
             handle = peers.start()
             if case == "uncalibrated":
                 assert not handle.accepted
@@ -347,10 +352,24 @@ def test_match_workflow(case):
             if case == "missing_data":
                 time.sleep(0.35)
                 assert not peers.navigation and not peers.goals
-                peers.send_robot = True
+                peers.send_hp = True
                 time.sleep(0.2)
                 assert not peers.navigation and not peers.goals
                 peers.send_rfid = True
+            if case in ("invalid_hp", "zero_hp"):
+                time.sleep(0.35)
+                assert (
+                    not peers.navigation and not peers.goals
+                ), "Missing HP was treated as zero HP"
+                if case == "zero_hp":
+                    peers.hp.hp_valid_mask = 0x0FF0
+                    peers.wait(lambda: bool(peers.goals))
+                    assert peers.goals[-1].pose.position.x == pytest.approx(-4.0)
+                    assert not peers.navigation, "Valid zero HP should return to supply"
+                    assert peers.cancel().status == 5
+                    return
+                peers.hp.blue_7_hp = 400
+                peers.hp.hp_valid_mask = 0x0FF0
             if case in ("cancel_tunnel", "match_end_tunnel"):
                 peers.wait(lambda: len(peers.navigation) == 2)
                 if case == "match_end_tunnel":
@@ -393,29 +412,24 @@ def test_match_workflow(case):
                 assert peers.goals[-1].pose.position.x == pytest.approx(-4.0)
                 assert peers.command_count == [PostureCmd.TUNNEL, PostureCmd.NORMAL]
                 assert len(peers.navigation) == 2
-                peers.rfid.friendly_supply_zone_non_exchange = True
+                peers.rfid.status = 1
                 time.sleep(0.15)
                 count = len(peers.goals)
-                peers.robot.current_hp = 250
+                peers.hp.blue_7_hp = 250
                 time.sleep(0.3)
                 assert (
                     len(peers.goals) == count
                 ), "Left supply before recovery threshold"
-                peers.robot.current_hp = 400
-                peers.robot.projectile_allowance_17mm = 40
-                time.sleep(0.25)
-                assert len(peers.goals) == count, "Left supply before ammo recovery"
-                peers.robot.projectile_allowance_17mm = 100
+                peers.hp.blue_7_hp = 400
                 peers.wait(
                     lambda: peers.goals[-1].pose.position.x == pytest.approx(-1.2)
                 )
-                peers.robot.shooter_17mm_1_barrel_heat = 360
-                peers.rfid.friendly_supply_zone_non_exchange = False
+                peers.hp.blue_7_hp = 100
+                peers.rfid.status = 0
                 peers.wait(
                     lambda: peers.goals[-1].pose.position.x == pytest.approx(-4.0)
                 )
-                peers.robot.shooter_17mm_1_barrel_heat = 200
-                peers.robot.current_hp = 400
+                peers.hp.blue_7_hp = 400
                 peers.wait(
                     lambda: peers.goals[-1].pose.position.x == pytest.approx(-1.2)
                 )
@@ -438,6 +452,8 @@ def test_match_workflow(case):
                 peers.wait(
                     lambda: bool(peers.goals)
                     and peers.goals[-1].pose.position.x == pytest.approx(-1.2)
+                    and bool(peers.limits)
+                    and peers.limits[-1] == 0.0
                 )
                 assert len(peers.navigation) == (3 if case == "cross_abort" else 2)
                 assert peers.command_count == [PostureCmd.TUNNEL, PostureCmd.NORMAL]
@@ -456,6 +472,39 @@ def test_match_workflow(case):
                     assert len(peers.navigation) == 3
                     assert peers.command_count == [PostureCmd.TUNNEL, PostureCmd.NORMAL]
                     assert peers.cancel().status == 5
+        finally:
+            if peers is not None:
+                peers.close()
+            rclpy.shutdown()
+
+
+def test_real_default_tree_uses_current_referee_fields():
+    """The real bringup still selects rmul_2025; exercise its updated ports too."""
+    rclpy.init()
+    peers = None
+    with tempfile.TemporaryDirectory(prefix="pb_real_referee_") as directory:
+        try:
+            peers = MatchPeers("real_default", directory)
+            peers.hp.hp_valid_mask = 0x0C00
+            peers.hp.blue_7_hp = 0
+            handle = peers.start("rmul_2025")
+            assert handle.accepted, peers.log_path.read_text()
+            time.sleep(0.25)
+            assert not peers.goals
+            peers.game.game_progress = GameStatus.RUNNING
+            time.sleep(0.25)
+            assert not peers.goals, "Missing sentry HP triggered a navigation goal"
+            peers.hp.blue_7_hp = 400
+            peers.hp.hp_valid_mask = 0x0FF0
+            peers.wait(lambda: bool(peers.goals))
+            assert peers.goals[-1].pose.position.x == pytest.approx(4.65)
+            peers.hp.blue_7_hp = 100
+            peers.wait(lambda: peers.goals[-1].pose.position.x == pytest.approx(0.0))
+            peers.rfid.status = 1
+            peers.hp.blue_7_hp = 400
+            peers.wait(lambda: peers.goals[-1].pose.position.x == pytest.approx(4.65))
+            assert not peers.navigation and not peers.command_count
+            assert peers.cancel().status == 5
         finally:
             if peers is not None:
                 peers.close()

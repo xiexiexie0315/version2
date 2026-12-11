@@ -24,32 +24,27 @@ IsStatusOKCondition::IsStatusOKCondition(const std::string & name, const BT::Nod
 
 BT::NodeStatus IsStatusOKCondition::checkRobotStatus()
 {
-  int hp_min, heat_max, ammo_min;
-  auto msg = getInput<pb_rm_interfaces::msg::RobotStatus>("key_port");
+  int hp_min;
+  auto msg = getInput<pb_rm_interfaces::msg::GameRobotHP>("key_port");
   if (!msg) {
+    RCLCPP_ERROR(logger_, "GameRobotHP message is not available");
     return BT::NodeStatus::FAILURE;
-    RCLCPP_ERROR(logger_, "RobotStatus message is not available");
   }
-
   getInput("hp_min", hp_min);
-  getInput("heat_max", heat_max);
-  getInput("ammo_min", ammo_min);
-
-  const bool is_hp_ok = (msg->current_hp >= hp_min);
-  const bool is_heat_ok = (msg->shooter_17mm_1_barrel_heat <= heat_max);
-  const bool is_ammo_ok = (msg->projectile_allowance_17mm >= ammo_min);
-
-  return (is_hp_ok && is_heat_ok && is_ammo_ok) ? BT::NodeStatus::SUCCESS : BT::NodeStatus::FAILURE;
+  const auto mask = msg->hp_valid_mask & 0x0088;
+  if (mask != 0x0008 && mask != 0x0080) {
+    return BT::NodeStatus::FAILURE;
+  }
+  const auto hp = mask == 0x0008 ? msg->red_7_hp : msg->blue_7_hp;
+  return hp >= hp_min ? BT::NodeStatus::SUCCESS : BT::NodeStatus::FAILURE;
 }
 
 BT::PortsList IsStatusOKCondition::providedPorts()
 {
   return {
-    BT::InputPort<pb_rm_interfaces::msg::RobotStatus>(
-      "key_port", "{@referee_robotStatus}", "RobotStatus port on blackboard"),
-    BT::InputPort<int>("hp_min", 300, "Minimum HP. NOTE: Sentry init/max HP is 400"),
-    BT::InputPort<int>("heat_max", 350, "Maximum heat. NOTE: Sentry heat limit is 400"),
-    BT::InputPort<int>("ammo_min", 0, "Lower then minimum ammo will return FAILURE")};
+    BT::InputPort<pb_rm_interfaces::msg::GameRobotHP>(
+      "key_port", "{@referee_allRobotHP}", "HP values and validity mask on blackboard"),
+    BT::InputPort<int>("hp_min", 300, "Minimum valid own-sentry HP")};
 }
 }  // namespace pb2025_sentry_behavior
 

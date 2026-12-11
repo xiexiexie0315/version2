@@ -34,29 +34,25 @@
   </BehaviorTree>
 
   <BehaviorTree ID="check_robot_status_2027">
-    <Fallback>
-      <Sequence>
-        <ScriptCondition code="!@match_resupplying"/>
-        <IsStatusOK hp_min="{return_hp_min}" ammo_min="{return_ammo_min}"
-                    heat_max="{return_heat_max}" key_port="{@referee_robotStatus}"/>
-      </Sequence>
-      <Sequence>
-        <ScriptCondition code="@match_resupplying"/>
-        <IsStatusOK hp_min="{recover_hp_min}" ammo_min="{recover_ammo_min}"
-                    heat_max="{recover_heat_max}" key_port="{@referee_robotStatus}"/>
-        <Script code="@match_resupplying = false"/>
-      </Sequence>
-      <ForceFailure>
+    <Sequence>
+      <Script code="hp_threshold := @match_resupplying ? recover_hp_min : return_hp_min"/>
+      <Fallback>
         <Sequence>
-          <Script code="@match_resupplying = true"/>
-          <Fallback>
-            <IsRfidDetected friendly_supply_zone_non_exchange="true"
-                            key_port="{@referee_rfidStatus}"/>
-            <PubNav2Goal goal="{supply_pose}" topic_name="goal_pose"/>
-          </Fallback>
+          <IsStatusOK hp_min="{hp_threshold}" key_port="{@referee_allRobotHP}"/>
+          <Script code="@match_resupplying = false"/>
         </Sequence>
-      </ForceFailure>
-    </Fallback>
+        <ForceFailure>
+          <Sequence>
+            <Script code="@match_resupplying = true"/>
+            <Fallback>
+              <IsRfidDetected supply_zone="true"
+                              key_port="{@referee_rfidStatus}"/>
+              <PubNav2Goal goal="{supply_pose}" topic_name="goal_pose"/>
+            </Fallback>
+          </Sequence>
+        </ForceFailure>
+      </Fallback>
+    </Sequence>
   </BehaviorTree>
 
   <BehaviorTree ID="rmul_2027">
@@ -70,7 +66,10 @@
             <SubTree ID="check_game_start_2027" _autoremap="true"/>
           </Inverter>
           <IfThenElse>
-            <ScriptCondition code="@referee_robotStatus_received &amp;&amp; @referee_rfidStatus_received"/>
+            <Sequence>
+              <ScriptCondition code="@referee_allRobotHP_received &amp;&amp; @referee_rfidStatus_received"/>
+              <IsHpValid key_port="{@referee_allRobotHP}"/>
+            </Sequence>
             <IfThenElse>
               <SubTree ID="check_robot_status_2027" _autoremap="true"/>
               <!-- A memory sequence finishes the first tunnel before rechecking health. -->
