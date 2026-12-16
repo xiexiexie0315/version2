@@ -27,7 +27,15 @@ Planner::Planner(const std::string & config_path)
 Plan Planner::plan(Target target, double bullet_speed)
 {
   // 0. Check bullet speed
-  if (!std::isfinite(bullet_speed) || bullet_speed < 10 || bullet_speed > 25) return {};
+  
+  //if (!std::isfinite(bullet_speed) || bullet_speed < 10 || bullet_speed > 25) return {};
+  
+  // 临时测试：无效弹速使用默认值，单位 m/s
+if (!std::isfinite(bullet_speed) ||
+    bullet_speed < 10 || bullet_speed > 25) {
+  bullet_speed = 22.0;
+}
+
   if (target.ekf_x().size() != 11 || !target.ekf_x().allFinite()) return {};
 
   // 1. Predict fly_time
