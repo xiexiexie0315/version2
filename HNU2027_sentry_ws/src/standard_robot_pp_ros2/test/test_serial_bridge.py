@@ -24,6 +24,7 @@ import time
 import tty
 
 from ament_index_python.packages import get_package_prefix
+import pytest
 import rclpy
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import JointState
@@ -59,7 +60,8 @@ def frame(identifier, payload):
     return bytearray(packet)
 
 
-def test_navigation_posture_and_referee_serial_mapping():
+@pytest.mark.parametrize("invert_xy", [False, True])
+def test_navigation_posture_and_referee_serial_mapping(invert_xy):
     rclpy.init()
     node = rclpy.create_node("serial_contract_driver", namespace="serial_contract")
     samples = {
@@ -162,6 +164,8 @@ def test_navigation_posture_and_referee_serial_mapping():
             "-p",
             "cmd_vel_timeout:=0.15",
             "-p",
+            f"invert_navigation_xy:={str(invert_xy).lower()}",
+            "-p",
             "record_rosbag:=false",
             "-p",
             "set_detector_color:=false",
@@ -223,9 +227,10 @@ def test_navigation_posture_and_referee_serial_mapping():
         command = Twist()
         command.linear.x, command.linear.y, command.angular.z = 0.4, -0.2, 0.3
         velocity.publish(command)
-        wait(lambda: abs(struct.unpack_from("<f", outgoing[-1], 8)[0] - 0.4) < 1e-5)
+        expected = (-0.4, 0.2, 0.3) if invert_xy else (0.4, -0.2, 0.3)
+        wait(lambda: abs(struct.unpack_from("<f", outgoing[-1], 8)[0] - expected[0]) < 1e-5)
         actual = struct.unpack_from("<fff", outgoing[-1], 8)
-        assert all(abs(a - b) < 1e-5 for a, b in zip(actual, (0.4, -0.2, 0.3)))
+        assert actual == pytest.approx(expected)
         wait(lambda: struct.unpack_from("<fff", outgoing[-1], 8) == (0.0, 0.0, 0.0))
         assert posture_outgoing and posture_outgoing[-1][8:10] == bytes(
             [9, 1]

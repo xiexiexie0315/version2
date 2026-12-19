@@ -209,6 +209,7 @@ void StandardRobotPpRos2Node::getParams()
   record_rosbag_ = declare_parameter("record_rosbag", false);
   set_detector_color_ = declare_parameter("set_detector_color", false);
   debug_ = declare_parameter("debug", false);
+  invert_navigation_xy_ = declare_parameter("invert_navigation_xy", false);
   cmd_vel_timeout_ = declare_parameter("cmd_vel_timeout", 0.3);
   if (!std::isfinite(cmd_vel_timeout_) || cmd_vel_timeout_ <= 0.0) {
     throw std::invalid_argument("cmd_vel_timeout must be positive");
@@ -748,8 +749,10 @@ void StandardRobotPpRos2Node::cmdVelCallback(const geometry_msgs::msg::Twist::Sh
 {
   const std::lock_guard<std::mutex> lock(robot_command_mutex_);
   last_cmd_vel_time_ = std::chrono::steady_clock::now();
-  send_navigation_cmd_data_.data.vx = msg->linear.x;
-  send_navigation_cmd_data_.data.vy = msg->linear.y;
+  // Adapt the navigation packet to the chassis firmware axis convention.
+  const auto direction = invert_navigation_xy_ ? -1.0 : 1.0;
+  send_navigation_cmd_data_.data.vx = direction * msg->linear.x;
+  send_navigation_cmd_data_.data.vy = direction * msg->linear.y;
   send_navigation_cmd_data_.data.wz = msg->angular.z;
 }
 

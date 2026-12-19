@@ -98,6 +98,7 @@ private:
   SendPostureCmdData send_posture_cmd_data_{};
   bool auto_aim_cmd_updated_{false};
   bool posture_cmd_updated_{false};
+  bool invert_navigation_xy_{false};
   double cmd_vel_timeout_{0.3};
   std::chrono::steady_clock::time_point last_cmd_vel_time_{};
 

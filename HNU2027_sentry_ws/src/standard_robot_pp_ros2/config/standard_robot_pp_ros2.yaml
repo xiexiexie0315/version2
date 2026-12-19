@@ -3,6 +3,7 @@ standard_robot_pp_ros2:
     device_name: /dev/ttyACM0
     baud_rate: 115200
     cmd_vel_timeout: 0.3
+    invert_navigation_xy: true  # Match this chassis firmware without changing ROS topic values.
     flow_control: none
     parity: none
     stop_bits: "1"
