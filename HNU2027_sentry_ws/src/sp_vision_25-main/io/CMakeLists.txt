@@ -12,10 +12,14 @@ add_library(io STATIC
 )
 
 # hikrobot
-target_include_directories(io PUBLIC hikrobot/include)
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")
+if(SP_SYSTEM_MVS)
+  target_include_directories(io PUBLIC "${SP_MVS_INCLUDE_DIR}")
+  target_link_directories(io PUBLIC "${SP_MVS_LIB_DIR}")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")
+  target_include_directories(io PUBLIC hikrobot/include)
   target_link_directories(io PUBLIC hikrobot/lib/amd64)
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+  target_include_directories(io PUBLIC hikrobot/include)
   target_link_directories(io PUBLIC hikrobot/lib/arm64)
 else()
   message(FATAL_ERROR "Unsupported architecture: ${CMAKE_HOST_SYSTEM_PROCESSOR}!")
