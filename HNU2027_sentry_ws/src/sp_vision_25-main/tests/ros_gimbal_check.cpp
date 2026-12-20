@@ -5,6 +5,7 @@
 #include <mutex>
 #include "io/ros2/ros_gimbal.hpp"
 #include "tasks/auto_aim/mpc_controller.hpp"
+#include "tasks/auto_aim/solver.hpp"
 #include "tools/math_tools.hpp"
 using namespace std::chrono_literals;
 static void require(bool value, const char * what)
@@ -42,7 +43,9 @@ struct Peer
       const auto yaw=std::chrono::duration<double>(stamp-anchor).count()*0.5;
       pb_rm_interfaces::msg::AutoAimData msg;
       msg.header.stamp=node->now()-rclcpp::Duration::from_nanoseconds(20000000);
-      msg.q={float(std::cos(yaw/2)),0,0,float(std::sin(yaw/2))};
+      const Eigen::Quaterniond wire_q(
+          tools::rotation_matrix(Eigen::Vector3d(yaw, 0.12, -0.07)));
+      msg.q={float(wire_q.w()),float(wire_q.x()),float(wire_q.y()),float(wire_q.z())};
       msg.yaw=0.2;msg.yaw_vel=0.3;msg.pitch=-0.1;msg.pitch_vel=-0.2;
       msg.bullet_speed=22;
       pub->publish(msg);
@@ -58,15 +61,22 @@ static int check(const std::string & config)
   wait_until([&]{return peer.sub->get_publisher_count()>0;});
   auto state=gimbal.state();
   require(gimbal.mode()==io::GimbalMode::AUTO_AIM,"Mode mapping failed");
-  require(std::abs(state.yaw-0.2)<1e-5 && std::abs(state.yaw_vel-0.3)<1e-5 &&
-          std::abs(state.pitch+0.1)<1e-5 && std::abs(state.pitch_vel+0.2)<1e-5 &&
+  require(std::abs(state.yaw+0.2)<1e-5 && std::abs(state.yaw_vel+0.3)<1e-5 &&
+          std::abs(state.pitch-0.1)<1e-5 && std::abs(state.pitch_vel-0.2)<1e-5 &&
           state.bullet_speed==22,"Feedback field mapping failed");
   std::this_thread::sleep_for(80ms);
   const auto stamp=std::chrono::steady_clock::now()-40ms;
   const auto q=gimbal.q(stamp);
-  const auto actual=tools::eulers(q,2,1,0)[0];
   const auto expected=std::chrono::duration<double>(stamp-peer.anchor).count()*0.5;
-  require(std::abs(tools::limit_rad(actual-expected))<0.003,"header.stamp / steady_clock alignment failed");
+  const Eigen::Matrix3d C=Eigen::Vector3d(1,-1,-1).asDiagonal();
+  const Eigen::Matrix3d expected_R=
+      C*tools::rotation_matrix(Eigen::Vector3d(expected,0.12,-0.07))*C.transpose();
+  require((q.toRotationMatrix()-expected_R).norm()<0.005,
+          "FRD/FLU quaternion conversion or timestamp interpolation failed");
+  auto_aim::Solver solver(config);
+  solver.set_R_gimbal2world(q);
+  require((solver.R_gimbal2world()-expected_R).norm()<0.005,
+          "Solver configuration applies a duplicate FRD/FLU conversion");
   for(int mode : {0,1,2}) {
     size_t count;
     {std::lock_guard<std::mutex> lock(peer.mutex);count=peer.commands.size();}
@@ -74,9 +84,9 @@ static int check(const std::string & config)
     wait_until([&]{std::lock_guard<std::mutex> lock(peer.mutex);return peer.commands.size()>count;});
     std::lock_guard<std::mutex> lock(peer.mutex);
     const auto & msg=peer.commands.back();
-    require(msg.mode==mode && std::abs(msg.yaw-0.2)<1e-5 && std::abs(msg.yaw_vel-0.3)<1e-5 &&
-      std::abs(msg.yaw_acc-0.4)<1e-5 && std::abs(msg.pitch+0.1)<1e-5 &&
-      std::abs(msg.pitch_vel+0.2)<1e-5 && std::abs(msg.pitch_acc+0.3)<1e-5,"Command field mapping failed");
+    require(msg.mode==mode && std::abs(msg.yaw+0.2)<1e-5 && std::abs(msg.yaw_vel+0.3)<1e-5 &&
+      std::abs(msg.yaw_acc+0.4)<1e-5 && std::abs(msg.pitch-0.1)<1e-5 &&
+      std::abs(msg.pitch_vel-0.2)<1e-5 && std::abs(msg.pitch_acc-0.3)<1e-5,"Command field mapping failed");
   }
   auto_aim::MpcController controller(config,gimbal);
   for(int i=0;i<20;++i) {
@@ -99,9 +109,14 @@ static int bridge_probe()
   io::RosGimbal gimbal;
   const auto state=gimbal.state();
   require(state.bullet_speed==22 &&
-      std::abs(state.yaw-0.2)<1e-5 && std::abs(state.pitch+0.1)<1e-5,"standpp feedback mismatch");
+      std::abs(state.yaw+0.2)<1e-5 && std::abs(state.yaw_vel+0.3)<1e-5 &&
+      std::abs(state.pitch-0.1)<1e-5 && std::abs(state.pitch_vel-0.2)<1e-5,
+      "standpp feedback mismatch");
   const auto q=gimbal.q(std::chrono::steady_clock::now());
-  require(std::abs(q.w()-1)<1e-6,"standpp quaternion mismatch");
+  const Eigen::Quaterniond wire_q=Eigen::Quaterniond(1,2,3,4).normalized();
+  const Eigen::Matrix3d C=Eigen::Vector3d(1,-1,-1).asDiagonal();
+  const Eigen::Matrix3d expected_R=C*wire_q.toRotationMatrix()*C.transpose();
+  require((q.toRotationMatrix()-expected_R).norm()<1e-6,"standpp quaternion mismatch");
   for(int mode : {2,1,0}) {
     for(int i=0;i<15;++i) {
       gimbal.send(mode!=0,mode==2,0.2,0.3,0.4,-0.1,-0.2,-0.3);

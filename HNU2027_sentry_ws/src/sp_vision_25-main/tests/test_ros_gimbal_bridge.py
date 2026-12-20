@@ -1,5 +1,6 @@
 """Check RosGimbal against the installed standpp bridge using a local PTY."""
 import importlib.util
+import math
 import os
 from pathlib import Path
 import pty
@@ -35,7 +36,8 @@ def test_ros_gimbal_standpp_roundtrip():
     navigation = []
     commands = []
     feedback = module.frame(2, struct.pack(
-        "<I4f5f", 1, 1., 0., 0., 0., 0.2, 0.3, -0.1, -0.2, 22.))
+        "<I4f5f", 1, *(v / math.sqrt(30) for v in (1, 2, 3, 4)),
+        0.2, 0.3, -0.1, -0.2, 22.))
 
     def pump():
         os.write(master, feedback)
@@ -85,7 +87,7 @@ def test_ros_gimbal_standpp_roundtrip():
         for packet in commands:
             assert len(packet) == 35
             assert all(abs(a-b) < 1e-5 for a, b in zip(
-                struct.unpack_from("<6f", packet, 9), (0.2, 0.3, 0.4, -0.1, -0.2, -0.3)))
+                struct.unpack_from("<6f", packet, 9), (-0.2, -0.3, -0.4, 0.1, 0.2, 0.3)))
     finally:
         for process in (probe, bridge):
             if process is None:

@@ -7,6 +7,41 @@
 using namespace std::chrono_literals;
 namespace io
 {
+namespace
+{
+// Wire convention: forward/right/down. SP convention: forward/left/up.
+// For C = diag(1, -1, -1), R_sp = C * R_wire * C.transpose().
+// Quaternion storage on the wire is w,x,y,z; this keeps w,x and negates y,z.
+// Convert before buffering/interpolation. Solver must not apply C a second time.
+pb_rm_interfaces::msg::AutoAimData mcu_feedback_to_sp(
+    pb_rm_interfaces::msg::AutoAimData feedback)
+{
+  feedback.q[2] = -feedback.q[2];
+  feedback.q[3] = -feedback.q[3];
+  feedback.yaw = -feedback.yaw;
+  feedback.yaw_vel = -feedback.yaw_vel;
+  feedback.pitch = -feedback.pitch;
+  feedback.pitch_vel = -feedback.pitch_vel;
+  return feedback;
+}
+
+pb_rm_interfaces::msg::AutoAimCmd sp_command_to_mcu(
+    bool control, bool fire, float yaw, float yaw_vel, float yaw_acc,
+    float pitch, float pitch_vel, float pitch_acc)
+{
+  pb_rm_interfaces::msg::AutoAimCmd command;
+  // Preserve the MCU's existing mode/fire arbitration and all units.
+  command.mode = control ? (fire ? 2 : 1) : 0;
+  command.yaw = -yaw;
+  command.yaw_vel = -yaw_vel;
+  command.yaw_acc = -yaw_acc;
+  command.pitch = -pitch;
+  command.pitch_vel = -pitch_vel;
+  command.pitch_acc = -pitch_acc;
+  return command;
+}
+}  // namespace
+
 RosGimbal::RosGimbal() : node_(std::make_shared<rclcpp::Node>("sp_auto_aim"))
 {
   publisher_ = node_->create_publisher<pb_rm_interfaces::msg::AutoAimCmd>("cmd_auto_aim", 10);
@@ -33,18 +68,19 @@ RosGimbal::~RosGimbal()
 }
 void RosGimbal::callback(const pb_rm_interfaces::msg::AutoAimData::SharedPtr msg)
 {
-  Eigen::Quaterniond q(msg->q[0], msg->q[1], msg->q[2], msg->q[3]);
+  const auto feedback = mcu_feedback_to_sp(*msg);
+  Eigen::Quaterniond q(feedback.q[0], feedback.q[1], feedback.q[2], feedback.q[3]);
   const auto norm = q.norm();
   if (!q.coeffs().allFinite() || norm < 0.5 || norm > 1.5 ||
-      !std::isfinite(msg->yaw) || !std::isfinite(msg->pitch) ||
-      !std::isfinite(msg->yaw_vel) || !std::isfinite(msg->pitch_vel) ||
-      !std::isfinite(msg->bullet_speed)) return;
+      !std::isfinite(feedback.yaw) || !std::isfinite(feedback.pitch) ||
+      !std::isfinite(feedback.yaw_vel) || !std::isfinite(feedback.pitch_vel) ||
+      !std::isfinite(feedback.bullet_speed)) return;
 
   // Both clocks are sampled here. Preserve standpp's host receive timestamp,
   // subtracting message age rather than treating ROS epoch time as steady time.
   const auto steady_now = std::chrono::steady_clock::now();
   const auto ros_now = node_->now();
-  const auto age = ros_now - rclcpp::Time(msg->header.stamp, ros_now.get_clock_type());
+  const auto age = ros_now - rclcpp::Time(feedback.header.stamp, ros_now.get_clock_type());
   const auto stamp = steady_now - std::chrono::duration_cast<std::chrono::steady_clock::duration>(
     std::chrono::nanoseconds(age.nanoseconds()));
   {
@@ -52,8 +88,8 @@ void RosGimbal::callback(const pb_rm_interfaces::msg::AutoAimData::SharedPtr msg
     samples_.emplace_back(q.normalized(), stamp);
     if (samples_.size() > 1000) samples_.pop_front();
     last_rx_ = stamp;
-    state_ = {msg->yaw, msg->yaw_vel, msg->pitch, msg->pitch_vel,
-              msg->bullet_speed};
+    state_ = {feedback.yaw, feedback.yaw_vel, feedback.pitch, feedback.pitch_vel,
+              feedback.bullet_speed};
   }
   feedback_cv_.notify_all();
 }
@@ -111,15 +147,7 @@ Eigen::Quaterniond RosGimbal::q(std::chrono::steady_clock::time_point t)
 void RosGimbal::send(bool control, bool fire, float yaw, float yaw_vel, float yaw_acc,
                      float pitch, float pitch_vel, float pitch_acc)
 {
-  pb_rm_interfaces::msg::AutoAimCmd msg;
-  // The MCU handles inspection, tracking, friction-wheel preparation and fire arbitration.
-  msg.mode = control ? (fire ? 2 : 1) : 0;
-  msg.yaw = yaw;
-  msg.yaw_vel = yaw_vel;
-  msg.yaw_acc = yaw_acc;
-  msg.pitch = pitch;
-  msg.pitch_vel = pitch_vel;
-  msg.pitch_acc = pitch_acc;
-  publisher_->publish(msg);
+  publisher_->publish(sp_command_to_mcu(
+      control, fire, yaw, yaw_vel, yaw_acc, pitch, pitch_vel, pitch_acc));
 }
 }  // namespace io
