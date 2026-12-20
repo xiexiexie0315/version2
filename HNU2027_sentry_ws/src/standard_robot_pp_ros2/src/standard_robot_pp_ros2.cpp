@@ -752,7 +752,7 @@ void StandardRobotPpRos2Node::cmdVelCallback(const geometry_msgs::msg::Twist::Sh
   // Adapt the navigation packet to the chassis firmware axis convention.
   const auto direction = invert_navigation_xy_ ? -1.0 : 1.0;
   send_navigation_cmd_data_.data.vx = direction * msg->linear.x;
-  send_navigation_cmd_data_.data.vy = direction * msg->linear.y;
+  send_navigation_cmd_data_.data.vy = - direction * msg->linear.y;
   send_navigation_cmd_data_.data.wz = msg->angular.z;
 }
 
