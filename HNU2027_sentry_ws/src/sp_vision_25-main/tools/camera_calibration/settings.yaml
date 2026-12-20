@@ -1,0 +1,20 @@
+# 方格数量，内部角点数量由程序计算为 11×8。
+board:
+  squares_cols: 12
+  squares_rows: 9
+  square_size_mm: 30.0
+
+camera:
+  # 留空时仅在找到一台相机的情况下自动选择。
+  serial: ""
+  exposure_ms: 20.807
+  gain: 16.9089
+  # 只核验收到的画幅，不修改传感器裁剪或缩放图像。
+  expected_width: 1624
+  expected_height: 1240
+  # 通常自动发现海康安装目录，发现失败时填写 MvImport 文件夹。
+  sdk_python_path: ""
+
+calibration:
+  # 与本次 MATLAB 标定一致。设为 true 时额外估计 p1、p2。
+  estimate_tangential: false
