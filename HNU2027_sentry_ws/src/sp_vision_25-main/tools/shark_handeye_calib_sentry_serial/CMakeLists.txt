@@ -1,0 +1,57 @@
+cmake_minimum_required(VERSION 3.16.3)
+project(shark_handeye_calib_sentry LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+option(HAND_EYE_BUILD_CAMERA "Build Hikrobot capture (requires SDK)" ON)
+option(HAND_EYE_BUILD_SOLVER "Build OpenCV offline solver" ON)
+find_package(Eigen3 REQUIRED)
+find_package(yaml-cpp REQUIRED)
+find_package(nlohmann_json REQUIRED)
+find_package(Threads REQUIRED)
+include(CTest)
+add_subdirectory(io/serial)
+add_library(pose_protocol calibration/imu_pose_protocol.cpp)
+target_include_directories(pose_protocol PUBLIC ${PROJECT_SOURCE_DIR})
+add_executable(imu_view calibration/imu_view.cpp)
+target_link_libraries(imu_view PRIVATE pose_protocol serial Eigen3::Eigen
+  yaml-cpp nlohmann_json::nlohmann_json Threads::Threads)
+if(HAND_EYE_BUILD_CAMERA OR HAND_EYE_BUILD_SOLVER)
+  find_package(OpenCV REQUIRED)
+endif()
+if(HAND_EYE_BUILD_CAMERA)
+  find_package(fmt REQUIRED)
+  find_package(spdlog REQUIRED)
+  add_subdirectory(io)
+  add_executable(capture_handeye calibration/capture_handeye.cpp calibration/attitude_convention.cpp)
+  target_link_libraries(capture_handeye PRIVATE pose_protocol serial io ${OpenCV_LIBS}
+    Eigen3::Eigen yaml-cpp nlohmann_json::nlohmann_json fmt::fmt Threads::Threads)
+endif()
+if(HAND_EYE_BUILD_SOLVER)
+  add_executable(calibrate_handeye_robust calibration/calibrate_handeye_robust.cpp
+    calibration/attitude_convention.cpp)
+  target_include_directories(calibrate_handeye_robust PRIVATE ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(calibrate_handeye_robust PRIVATE ${OpenCV_LIBS} Eigen3::Eigen
+    yaml-cpp nlohmann_json::nlohmann_json)
+endif()
+if(BUILD_TESTING)
+  add_executable(handeye_protocol_self_test calibration/handeye_protocol_self_test.cpp)
+  target_link_libraries(handeye_protocol_self_test PRIVATE pose_protocol Eigen3::Eigen
+    nlohmann_json::nlohmann_json)
+  add_test(NAME protocol_and_pose COMMAND handeye_protocol_self_test)
+  if(UNIX AND HAND_EYE_BUILD_SOLVER)
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+      add_test(NAME serial_receive_only COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/tests/test_serial_viewer.py $<TARGET_FILE:imu_view>
+        ${PROJECT_SOURCE_DIR}/configs/calibration_session.yaml)
+      add_test(NAME synthetic_handeye COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/tests/test_handeye_pipeline.py $<TARGET_FILE:calibrate_handeye_robust>
+        ${PROJECT_SOURCE_DIR}/configs/calibration.yaml
+        ${PROJECT_SOURCE_DIR}/configs/calibration_session.yaml)
+      set_tests_properties(serial_receive_only synthetic_handeye PROPERTIES TIMEOUT 90)
+    endif()
+  endif()
+endif()

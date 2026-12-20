@@ -1,0 +1,57 @@
+# ROS edition. Serial decoding remains in the existing, unchanged communication bridge.
+transport:
+  type: ros2
+
+imu_protocol:
+  type: ros2_auto_aim
+  quaternion_order: wxyz
+  has_mcu_timestamp: false
+  has_crc_statistics: false
+  has_sequence: false
+  has_reference_reset_flag: false
+
+ros:
+  topic: /serial/auto_aim
+  message_type: pb_rm_interfaces/msg/AutoAimData
+  expected_frame_id: gimbal_pitch_odom
+  use_sim_time: false
+  first_pose_timeout_ms: 3000
+  maximum_clock_jump_ms: 20
+  future_tolerance_ms: 2
+  stamp_semantics: bridge_host_publish_time
+
+attitude:
+  source: quaternion_wxyz
+  reference_direction: body_to_reference
+  verified: false  # Verify on this vehicle; do not reuse the old vehicle's true flags.
+  # Received quaternion is authoritative. No Euler sign adjustments are applied.
+  # The receive boundary converts q and yaw/pitch/velocities from MCU FRD to SP FLU once.
+
+frames:
+  gimbal_axes: [forward, left, up]
+  gimbal_origin: yaw_pitch_axis_intersection_ideal
+  R_gimbal2imubody: [1, 0, 0, 0, 1, 0, 0, 0, 1]
+  R_gimbal2imubody_verified: false
+  body_mount: pitch_following
+  camera_imu_rigid_mount_confirmed: true  # User confirmed; lower Yaw carries the Pitch assembly.
+
+intrinsics:
+  source: version2_dev/sp_vision/configs/standard_mpc.yaml
+  verified_for_active_camera: false  # Check actual ROI/orientation/focus before setting true.
+
+capture:
+  stationary_capture: true
+  maximum_pose_age_ms: 100
+  maximum_stream_gap_ms: 1000
+  minimum_stable_duration_ms: 300
+  sync_mode: stationary_ros_header_mapped_to_steady
+
+solver:
+  minimum_valid_samples: 20
+  reject_unverified_attitude: true
+  reject_unverified_intrinsics: true
+  reject_unverified_imu_alignment: true
+  translation_output_unit: m
+
+report:
+  never_overwrite_production_yaml: true

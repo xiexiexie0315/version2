@@ -1,0 +1,27 @@
+{
+  "date_beijing": "2026-12-14",
+  "host": "172.23.13.85",
+  "user": "robomaster",
+  "remote_directory": "/home/robomaster/SHARK_handeye_calib_sentry_ros",
+  "authorization": "explicit user approval to migrate and resume",
+  "initial_source_package_sha256": "b5ade4c62883f4d09d1bb24c604617b9b93afade76cd5daf7aa44c307800965a",
+  "migration_status": "deployed_build_tests_ros_and_camera_preview_passed",
+  "source_scope": "calibration tool only",
+  "original_serial_snapshot_unchanged_files": 119,
+  "remote_ctest_passed": 4,
+  "camera_sdk": "/opt/MVS/lib/64/libMvCameraControl.so",
+  "camera_frame_size": [
+    1624,
+    1240
+  ],
+  "preview_summary": {
+    "received": 745,
+    "accepted": 745,
+    "saved": 0,
+    "invalid": 0,
+    "stale": 0,
+    "reference_lost": false
+  },
+  "real_handeye_calibration_completed": false,
+  "report": "DEPLOYMENT_VERIFICATION.md"
+}

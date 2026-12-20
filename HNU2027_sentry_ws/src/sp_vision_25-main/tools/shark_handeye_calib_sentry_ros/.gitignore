@@ -1,0 +1,20 @@
+# SHARK capture data and generated outputs
+assets/
+output/
+test_output/
+calibration/handeye_result_*.yaml
+logs/
+MvSDKLog/
+
+# Build and local verification trees
+build/
+build-*/
+.verification/
+
+# Python caches and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+
+# Packaged source snapshots
+*.zip

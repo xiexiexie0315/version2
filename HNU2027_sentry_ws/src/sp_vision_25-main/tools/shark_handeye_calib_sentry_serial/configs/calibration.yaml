@@ -1,0 +1,35 @@
+# HNU2027 sentry calibration. 12x9 squares => 11x8 INNER corners.
+pattern_cols: 11
+pattern_rows: 8
+center_distance_mm: 30
+board_type: checkerboard
+
+# Same convention/matrix as version2_dev sp_vision Solver.
+R_gimbal2imubody: [1, 0, 0, 0, 1, 0, 0, 0, 1]
+
+# Copied from selected sp_vision/configs/standard_mpc.yaml (2026-12-13 calibration).
+# Valid only for the same lens, focus, hardware ROI and image orientation.
+camera_matrix: [1837.7518542958819, 0, 804.61390792987095,
+                0, 1838.6176749570266, 616.91467913392546,
+                0, 0, 1]
+distort_coeffs: [-0.047949550582239986, 0.13880466942359898, 0, 0, 0]
+camera_name: hikrobot
+exposure_ms: 2.5
+gain: 16.9
+frame_rate: 30
+vid_pid: "2bdf:0001"
+
+# Current sp_vision does NOT force hardware ROI or rotate images.
+# Preserve the camera's active ROI, query/log it and require the expected size.
+image_width: 1624
+image_height: 1240
+image_rotation_deg: 0
+hardware_roi:
+  apply: false
+  width: 1624
+  height: 1240
+  offset_x: 0
+  offset_y: 0
+# null means unknown, not verified as zero. Set only after checking active camera.
+expected_offset_x: null
+expected_offset_y: null
